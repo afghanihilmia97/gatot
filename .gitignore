@@ -1,0 +1,34 @@
+# Python & Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.spec
+build/
+dist/
+
+# Secrets & local configs (NEVER commit API keys or tokens!)
+config/api_keys.json
+gatot_agent.json
+.env
+.env.local
+.env*.local
+
+# Node / Next.js / Vercel
+gatot-web/node_modules/
+gatot-web/.next/
+gatot-web/.vercel/
+node_modules/
+.next/
+.vercel/
+
+# Logs, media, & OS artifacts
+*.log
+*.exe
+videos/
+.agents/
+.claude/
+ghifar-snack/
+.DS_Store
+Thumbs.db
+memory/long_term.json

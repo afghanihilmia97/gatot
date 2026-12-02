@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10110f">
+  <title>MARK — Virtual Office</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/agent.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <section class="auth-screen" id="auth-screen" hidden>
+    <div class="auth-card">
+      <a class="brand brand-auth" href="/" aria-label="MARK Virtual Office">
+        <span class="brand-mark">M<span>.</span></span>
+        <span><b>MARK</b><small>VIRTUAL OFFICE</small></span>
+      </a>
+      <p class="eyebrow">RUANG KERJA, LEBIH TERHUBUNG</p>
+      <h1 id="auth-title">Selamat datang kembali.</h1>
+      <p class="auth-copy" id="auth-copy">Masuk untuk melanjutkan pekerjaan bersama tim.</p>
+      <form id="auth-form" class="form-stack">
+        <label id="name-field" hidden>Nama lengkap<input name="name" autocomplete="name" maxlength="60" placeholder="Nama kamu"></label>
+        <label>Email<input name="email" type="email" autocomplete="email" required placeholder="nama@kantor.com"></label>
+        <label>Kata sandi<input name="password" type="password" autocomplete="current-password" minlength="10" maxlength="128" required placeholder="Minimal 10 karakter"></label>
+        <label id="invite-field" hidden>Kode undangan tim <span class="optional">(kosongkan untuk membuat kantor baru)</span><input name="invite_code" autocomplete="off" placeholder="Contoh: 5E21AF90"></label>
+        <button class="button button-primary button-wide" id="auth-submit" type="submit">Masuk ke kantor <span>↗</span></button>
+      </form>
+      <p class="auth-switch"><span id="auth-switch-copy">Belum punya akun?</span> <button class="text-button" id="auth-toggle" type="button">Buat akun</button></p>
+      <p class="auth-foot">Ruang kerja privat. Data tersimpan di perangkat yang menjalankan server.</p>
+    </div>
+  </section>
+
+  <div class="app-shell" id="app-shell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="#" data-nav="dashboard">
+        <span class="brand-mark">M<span>.</span></span>
+        <span><b>MARK</b><small>VIRTUAL OFFICE</small></span>
+      </a>
+      <div class="workspace-switcher">
+        <span class="workspace-icon">✳</span>
+        <span class="workspace-label"><small>WORKSPACE</small><strong id="workspace-name">Kantor</strong></span>
+        <span class="switch-chevron">⌄</span>
+      </div>
+      <p class="sidebar-label">WORKSPACE</p>
+      <nav class="main-nav" aria-label="Navigasi utama">
+        <button class="nav-link active" data-nav="dashboard"><span class="nav-icon">◫</span>Ringkasan</button>
+        <button class="nav-link" data-nav="chat"><span class="nav-icon">◌</span>Obrolan</button>
+        <button class="nav-link" data-nav="tasks"><span class="nav-icon">▤</span>Tugas <span class="nav-count" id="nav-task-count">0</span></button>
+        <button class="nav-link" data-nav="calendar"><span class="nav-icon">▦</span>Jadwal</button>
+        <button class="nav-link" data-nav="ai"><span class="nav-icon ai-nav-icon">✳</span>Asisten AI<span class="new-pill">AI</span></button>
+        <button class="nav-link" data-nav="videos"><span class="nav-icon">▶</span>Video Veo<span class="new-pill">AI</span></button>
+        <a class="nav-link" href="/agents-office"><span class="nav-icon">🏢</span>Kantor 3D</a>
+      </nav>
+      <div class="sidebar-section-head"><p class="sidebar-label">RUANG TIM</p><button class="icon-button" id="add-room" aria-label="Buat ruang baru" title="Buat ruang baru">＋</button></div>
+      <div class="room-list" id="room-list"></div>
+      <div class="sidebar-spacer"></div>
+      <div class="invite-card">
+        <div class="invite-icon">↗</div>
+        <div><strong>Undang tim kamu</strong><p>Bagikan kode untuk bergabung.</p></div>
+        <button id="copy-invite" class="invite-code" title="Salin kode undangan"><span id="invite-code">--------</span><span>▢</span></button>
+      </div>
+      <div class="profile-row">
+        <div class="avatar avatar-self" id="profile-avatar">M</div>
+        <div class="profile-meta"><strong id="profile-name">Member</strong><small id="profile-email"></small></div>
+        <button id="logout-button" class="icon-button logout-button" aria-label="Keluar" title="Keluar">↗</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Workspace</span><span class="breadcrumb-slash">/</span><strong id="page-crumb">Ringkasan</strong></div>
+        <div class="topbar-right"><span class="sync-indicator"><i></i> Tersinkron</span><span class="topbar-divider"></span><span class="today-label" id="today-label"></span><div class="avatar avatar-small" id="top-avatar">M</div></div>
+      </header>
+
+      <div class="page-content">
+        <section class="view-panel" id="view-dashboard">
+          <div class="welcome-row">
+            <div><p class="eyebrow" id="welcome-date"></p><h1 id="welcome-title">Selamat pagi.</h1><p class="page-subtitle">Satu ruang untuk fokus, berkolaborasi, dan menyelesaikan hal penting.</p></div>
+            <button class="button button-dark" data-nav="ai"><span class="button-spark">✳</span> Tanya MARK AI <span>↗</span></button>
+          </div>
+          <div class="stat-grid">
+            <article class="stat-card"><span class="stat-icon stat-violet">▤</span><span class="stat-label">TUGAS AKTIF</span><strong id="stat-open">0</strong><small><span id="stat-doing">0</span> sedang dikerjakan</small></article>
+            <article class="stat-card"><span class="stat-icon stat-green">✓</span><span class="stat-label">SELESAI</span><strong id="stat-done">0</strong><small>tugas tim diselesaikan</small></article>
+            <article class="stat-card"><span class="stat-icon stat-orange">◷</span><span class="stat-label">AGENDA MENDATANG</span><strong id="stat-events">0</strong><small>jadwal di kalender tim</small></article>
+            <article class="stat-card"><span class="stat-icon stat-blue">♙</span><span class="stat-label">ANGGOTA TIM</span><strong id="stat-members">1</strong><small>di dalam workspace</small></article>
+          </div>
+          <div class="dashboard-grid">
+            <section class="panel task-preview-panel">
+              <div class="panel-heading"><div><p class="eyebrow">TETAP BERGERAK</p><h2>Tugas tim</h2></div><button class="subtle-link" data-nav="tasks">Semua tugas <span>→</span></button></div>
+              <div class="task-preview-list" id="task-preview"></div>
+            </section>
+            <section class="panel agenda-preview-panel">
+              <div class="panel-heading"><div><p class="eyebrow">JANGAN LEWATKAN</p><h2>Agenda berikutnya</h2></div><button class="icon-button" data-nav="calendar" aria-label="Buka jadwal">↗</button></div>
+              <div id="agenda-preview" class="agenda-list"></div>
+            </section>
+            <section class="panel ai-promo-panel">
+              <div class="ai-promo-orb">✳</div><div class="ai-promo-copy"><p class="eyebrow">MARK AI · SIAP MEMBANTU</p><h2>Pekerjaan lebih ringan, dimulai dari satu pertanyaan.</h2><p>Rangkum prioritas tim atau cari langkah berikutnya berdasarkan tugas dan jadwal kantor.</p></div>
+              <button class="button button-light" data-nav="ai">Mulai percakapan <span>→</span></button>
+            </section>
+            <section class="panel team-panel">
+              <div class="panel-heading"><div><p class="eyebrow">ORANG-ORANG DI SINI</p><h2>Tim kamu</h2></div><span class="member-total" id="member-total">0 anggota</span></div>
+              <div class="member-list" id="member-list"></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view-panel" id="view-chat" hidden>
+          <div class="page-heading"><div><p class="eyebrow">RUANG KOLABORASI</p><h1>Obrolan tim</h1><p class="page-subtitle">Percakapan yang tetap terhubung dengan pekerjaan tim.</p></div><select id="chat-room-select" class="select-control" aria-label="Pilih ruang obrolan"></select></div>
+          <section class="panel chat-panel"><div class="chat-room-heading"><div class="room-dot"></div><div><strong id="chat-room-title">Umum</strong><small>Obrolan workspace</small></div><span class="chat-refresh">Pesan diperbarui otomatis</span></div><div class="message-list" id="message-list"></div><form class="composer" id="message-form"><input name="content" maxlength="2000" placeholder="Tulis pesan untuk tim..." required autocomplete="off"><button class="send-button" aria-label="Kirim pesan">↑</button></form></section>
+        </section>
+
+        <section class="view-panel" id="view-tasks" hidden>
+          <div class="page-heading"><div><p class="eyebrow">PROGRES BERSAMA</p><h1>Tugas tim</h1><p class="page-subtitle">Atur prioritas dan pantau pekerjaan dalam satu tempat.</p></div></div>
+          <section class="panel form-panel"><form class="inline-create-form" id="task-form"><label>Tugas baru<input name="title" maxlength="140" required placeholder="Apa yang perlu dikerjakan?"></label><label>Penanggung jawab<input name="assignee" maxlength="60" placeholder="Nama anggota"></label><label>Tenggat<input name="due_date" type="date"></label><button class="button button-primary" type="submit">＋ Tambah tugas</button></form></section>
+          <section class="task-columns" id="task-columns"></section>
+        </section>
+
+        <section class="view-panel" id="view-calendar" hidden>
+          <div class="page-heading"><div><p class="eyebrow">WAKTU UNTUK BERSAMA</p><h1>Jadwal tim</h1><p class="page-subtitle">Rencanakan pertemuan dan jaga semua orang tetap selaras.</p></div></div>
+          <section class="panel form-panel"><form class="inline-create-form event-form" id="event-form"><label>Nama agenda<input name="title" maxlength="120" required placeholder="Contoh: Weekly sync"></label><label>Tanggal &amp; waktu<input name="starts_at" type="datetime-local" required></label><button class="button button-primary" type="submit">＋ Tambah agenda</button></form></section>
+          <section class="panel calendar-panel"><div class="panel-heading"><div><p class="eyebrow">WAKTU MENDATANG</p><h2>Agenda bersama</h2></div></div><div class="agenda-list agenda-full" id="agenda-full"></div></section>
+        </section>
+
+        <section class="view-panel ai-view" id="view-ai" hidden>
+          <div class="ai-header"><div class="large-ai-orb">✳</div><p class="eyebrow">AGENT KERJA KAMU</p><h1>Halo, <span id="ai-name">teman</span>.</h1><p class="page-subtitle">MARK dapat mengelola tugas, jadwal, ruang, dan merangkum percakapan tim workspace ini.</p><p class="ai-privacy-note">Permintaan, riwayat percakapan, anggota, chat, tugas, dan jadwal dikirim ke Gemini saat agent digunakan. Tugas/jadwal/ruang yang diminta dikerjakan langsung; pesan tim hanya dikirim setelah kamu mengonfirmasi.</p></div>
+          <div class="ai-suggestions"><button class="suggestion-chip" data-prompt="Ringkas tugas aktif tim dan sarankan prioritas hari ini.">↗ Ringkas prioritas tim</button><button class="suggestion-chip" data-prompt="Buat tugas untuk menyiapkan demo produk, tugaskan kepada saya.">＋ Buat tugas untuk saya</button><button class="suggestion-chip" data-prompt="Apa saja agenda tim yang akan datang?">◷ Cek agenda mendatang</button><button class="suggestion-chip" data-prompt="Tulis draf pesan di ruang Umum untuk mengingatkan tim tentang target minggu ini.">✳ Siapkan pesan tim</button></div>
+          <section class="panel ai-chat-panel"><div class="ai-answer" id="ai-answer" aria-live="polite"><div class="ai-answer-mark">✳</div><p>Agent siap membantu mengerjakan permintaan workspace. Coba pilih salah satu ide di atas atau ketik instruksi.</p></div><form class="ai-composer" id="ai-form"><textarea name="message" rows="2" maxlength="3000" placeholder="Minta MARK mengerjakan sesuatu..." required></textarea><div class="ai-composer-footer"><span>Enter untuk mengirim · Shift + Enter untuk baris baru</span><button class="send-button" type="submit" aria-label="Kirim ke AI">↑</button></div></form></section>
+        </section>
+
+        <section class="view-panel" id="view-videos" hidden>
+          <div class="page-heading"><div><p class="eyebrow">GENERASI VIDEO · GOOGLE VEO 3.1</p><h1>Buat video dengan AI</h1><p class="page-subtitle">Buat klip hingga sekitar 148 detik. Video dan status job tersimpan untuk workspace ini.</p></div></div>
+          <section class="panel video-info-panel">
+            <strong>Durasi panjang dibuat bertahap</strong>
+            <p>Veo membuat klip awal 8 detik, lalu memperpanjangnya sekitar 7 detik per operasi. Hasil bisa sedikit lebih panjang dari target. Maksimal 21 operasi untuk sekitar 148 detik; ekstensi video menggunakan resolusi 720p.</p>
+          </section>
+          <section class="panel form-panel video-form-panel">
+            <form id="video-form" class="video-form">
+              <label>Deskripsi video<textarea name="prompt" rows="4" maxlength="2000" required placeholder="Jelaskan adegan, subjek, gaya visual, gerakan kamera, dan suasana..."></textarea></label>
+              <p class="video-duration-estimate">Jika Qwen API key tersedia, Qwen merapikan deskripsi sebelum Google Veo membuat videonya. Tanpa Qwen, deskripsi asli langsung digunakan.</p>
+              <div class="video-options">
+                <label>Durasi target<select name="duration" id="video-duration" class="select-control">
+                  <option value="8">8 detik · 1 operasi</option>
+                  <option value="15">15 detik · 2 operasi</option>
+                  <option value="30">30 detik · 5 operasi</option>
+                  <option value="60">60 detik · sekitar 64 detik hasil</option>
+                  <option value="90">90 detik · sekitar 92 detik hasil</option>
+                  <option value="148">148 detik · 21 operasi</option>
+                </select></label>
+                <label>Format<select name="aspect_ratio" class="select-control"><option value="16:9">Lanskap · 16:9</option><option value="9:16">Potret · 9:16</option></select></label>
+              </div>
+              <p class="video-duration-estimate" id="video-duration-estimate">Hasil video: sekitar 8 detik.</p>
+              <label class="video-cost-consent"><input name="confirm_cost" type="checkbox" required><span>Saya memahami pembuatan video menggunakan kuota dan dapat menimbulkan biaya di akun Google saya. Perkiraan: <strong id="video-operation-estimate">1 operasi Veo</strong>. Pembuatan tidak dimulai sebelum saya menekan tombol.</span></label>
+              <button class="button button-primary" id="video-submit" type="submit">Buat video <span>↗</span></button>
+            </form>
+          </section>
+          <section class="video-library"><div class="panel-heading"><div><p class="eyebrow">HASIL WORKSPACE</p><h2>Video terbaru</h2></div><span class="member-total">Maks. 10 job terbaru</span></div><div class="video-job-list" id="video-job-list" aria-live="polite"></div></section>
+        </section>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,71 @@
+import { NextResponse } from "next/server";
+import { isAuthenticated } from "@/lib/auth";
+import {
+  dispatchFleetCommand,
+  type FleetCommandKind,
+  isFleetConfigured,
+  listFleetDevices,
+} from "@/lib/fleet";
+
+const ALLOWED_KINDS = new Set<FleetCommandKind>([
+  "kill_process",
+  "remote_click",
+  "power_action",
+  "notify_popup",
+  "fs_list",
+  "fs_download",
+  "fs_upload",
+]);
+
+export async function POST(req: Request) {
+  if (!(await isAuthenticated())) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+  if (!isFleetConfigured()) {
+    return NextResponse.json(
+      { ok: false, error: "Mode Fleet Supabase belum aktif." },
+      { status: 503 }
+    );
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const kind = String(body?.kind ?? "").trim() as FleetCommandKind;
+  if (!ALLOWED_KINDS.has(kind)) {
+    return NextResponse.json(
+      { ok: false, error: `Aksi tidak valid: ${kind}` },
+      { status: 400 }
+    );
+  }
+
+  const payload =
+    body?.payload && typeof body.payload === "object" ? body.payload : {};
+
+  try {
+    const devices = await listFleetDevices();
+    const requestedId =
+      typeof body?.deviceId === "string" ? body.deviceId.trim() : "";
+    const target =
+      devices.find((d) => d.id === requestedId) ||
+      devices.find((d) => d.online) ||
+      null;
+
+    if (!target || !target.online) {
+      return NextResponse.json(
+        { ok: false, error: "Laptop target sedang offline." },
+        { status: 503 }
+      );
+    }
+
+    const result = await dispatchFleetCommand(
+      target.id,
+      kind,
+      payload,
+      25_000,
+      target.display_name || target.name
+    );
+    return NextResponse.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Aksi gagal dijalankan.";
+    return NextResponse.json({ ok: false, error: msg }, { status: 503 });
+  }
+}
