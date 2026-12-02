@@ -154,8 +154,10 @@ export default function GatotConsole() {
 
   const [speechSupported, setSpeechSupported] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceReply, setVoiceReply] = useState(false);
   const [voiceError, setVoiceError] = useState("");
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const [analyzingScreen, setAnalyzingScreen] = useState(false);
 
   const [screen, setScreen] = useState<ScreenShot | null>(null);
   const [screenLoading, setScreenLoading] = useState(false);
@@ -366,6 +368,16 @@ export default function GatotConsole() {
         timestamp: data.timestamp || new Date().toISOString(),
       };
       setMessages((prev) => [...prev, replyMsg]);
+      if (voiceReply && typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(replyMsg.content);
+          utter.lang = "id-ID";
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
       fetchStatus();
     } catch {
       setCommandError("Koneksi ke server terputus saat mengirim perintah.");
@@ -530,6 +542,58 @@ export default function GatotConsole() {
       setTimeout(() => captureScreen(), 500);
     } catch {
       setClickNotice("Gagal mengirim klik ke laptop.");
+    }
+  }
+
+  async function analyzeScreenWithAi() {
+    setAnalyzingScreen(true);
+    setScreenError("");
+    try {
+      const res = await fetch("/api/vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: selectedDeviceId || undefined,
+          image_base64:
+            screen && screen.kind !== "screen_record"
+              ? screen.image_base64
+              : undefined,
+          mime: screen?.mime || "image/jpeg",
+        }),
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setScreenError(data.error || "Gagal menganalisis layar.");
+        return;
+      }
+      const visionMsg: ChatMessage = {
+        id: `v-${Date.now()}`,
+        role: "assistant",
+        content: `[Analisis Layar AI]\n${data.reply}`,
+        source: "vercel-cloud",
+        model: data.model,
+        timestamp: data.timestamp || new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, visionMsg]);
+      setMobileTab("chat");
+      if (voiceReply && typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(data.reply);
+          utter.lang = "id-ID";
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      setScreenError("Gagal menghubungi endpoint AI Vision.");
+    } finally {
+      setAnalyzingScreen(false);
     }
   }
 
@@ -775,6 +839,20 @@ export default function GatotConsole() {
               >
                 Gemini Cloud
               </button>
+              <button
+                type="button"
+                className="mode-btn"
+                aria-pressed={voiceReply}
+                onClick={() => {
+                  const next = !voiceReply;
+                  setVoiceReply(next);
+                  if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                }}
+              >
+                {voiceReply ? "Suara Balasan: Aktif" : "Suara Balasan"}
+              </button>
             </div>
             <div className="brand-sub mono">
               Model: {status?.model || "gemini-4-carbon"}
@@ -982,6 +1060,7 @@ export default function GatotConsole() {
           {railTab === "fleet" && (
             <FleetAndAlertsTab
               devices={status?.devices ?? []}
+              selectedDeviceId={selectedDeviceId}
               auditLogs={status?.auditLogs ?? []}
               onSelectDevice={(id) => {
                 setSelectedDeviceId(id);
@@ -1159,6 +1238,14 @@ export default function GatotConsole() {
                 <option value={10}>10 detik</option>
                 <option value={15}>15 detik</option>
               </select>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={analyzeScreenWithAi}
+                disabled={analyzingScreen || (!pcOnline && !screen)}
+              >
+                {analyzingScreen ? "Menganalisis..." : "Tanya AI Layar Ini"}
+              </button>
               <button
                 type="button"
                 className="btn-secondary"

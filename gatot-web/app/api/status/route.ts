@@ -35,6 +35,7 @@ export async function GET(req: Request) {
           displayName: d.display_name || "",
           revoked: d.revoked,
           os: d.os,
+          agentVersion: d.agent_version || "2.0.0",
           online: d.online,
           gatotUiOpen: d.gatot_ui_open,
           metrics: d.online ? d.metrics : null,

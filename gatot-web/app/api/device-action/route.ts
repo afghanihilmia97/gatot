@@ -15,6 +15,8 @@ const ALLOWED_KINDS = new Set<FleetCommandKind>([
   "fs_list",
   "fs_download",
   "fs_upload",
+  "clipboard_get",
+  "clipboard_set",
 ]);
 
 export async function POST(req: Request) {

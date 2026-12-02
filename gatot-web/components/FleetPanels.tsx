@@ -38,11 +38,23 @@ export interface FleetDeviceItem {
   displayName?: string;
   revoked?: boolean;
   os: string;
+  agentVersion?: string;
   online: boolean;
   gatotUiOpen: boolean;
   metrics?: { cpu: number; mem: number } | null;
   battery?: BatteryInfo | null;
   lastSeenAt: string;
+}
+
+interface ScheduleRow {
+  id: string;
+  device_id: string;
+  label: string;
+  time_hhmm: string;
+  kind: "command" | "power_action" | "notify_popup" | "wake";
+  payload: Record<string, unknown>;
+  enabled: boolean;
+  last_run_date: string;
 }
 
 interface FsEntry {
@@ -494,7 +506,130 @@ export function FileManagerTab({
     ? subpath.split("/").slice(0, -1).join("/")
     : "";
 
+  const [clipText, setClipText] = useState("");
+  const [clipBusy, setClipBusy] = useState("");
+  const [clipMsg, setClipMsg] = useState("");
+  const [clipErr, setClipErr] = useState("");
+
+  async function pullClipboard() {
+    setClipBusy("get");
+    setClipMsg("");
+    setClipErr("");
+    try {
+      const res = await fetch("/api/device-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: deviceId || undefined,
+          kind: "clipboard_get",
+          payload: {},
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setClipErr(data.error || "Gagal membaca clipboard laptop.");
+        return;
+      }
+      setClipText(String(data.text ?? ""));
+      if (data.text && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(String(data.text)).catch(() => {});
+        setClipMsg("Isi clipboard laptop diambil dan disalin ke perangkat ini.");
+      } else {
+        setClipMsg("Isi clipboard laptop berhasil diambil.");
+      }
+    } catch {
+      setClipErr("Gagal menghubungi clipboard laptop.");
+    } finally {
+      setClipBusy("");
+    }
+  }
+
+  async function pushClipboard() {
+    if (!clipText.trim()) return;
+    setClipBusy("set");
+    setClipMsg("");
+    setClipErr("");
+    try {
+      const res = await fetch("/api/device-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: deviceId || undefined,
+          kind: "clipboard_set",
+          payload: { text: clipText },
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setClipErr(data.error || "Gagal mengirim ke clipboard laptop.");
+        return;
+      }
+      setClipMsg(data.message || "Teks disalin ke clipboard laptop.");
+    } catch {
+      setClipErr("Gagal mengirim clipboard.");
+    } finally {
+      setClipBusy("");
+    }
+  }
+
   return (
+    <>
+    <section className="side-card">
+      <div className="side-header">
+        <h2 className="side-title">Clipboard Sync (HP dan Laptop)</h2>
+      </div>
+      <div className="field-group">
+        <label htmlFor="clip-textarea" className="field-label">
+          Teks Clipboard
+        </label>
+        <input
+          id="clip-textarea"
+          type="text"
+          className="text-input"
+          placeholder="Tempel teks/link di sini untuk dikirim ke clipboard laptop..."
+          value={clipText}
+          onChange={(e) => setClipText(e.target.value)}
+          disabled={!pcOnline || Boolean(clipBusy)}
+        />
+      </div>
+      {clipMsg && (
+        <div className="info-banner" role="status">
+          {clipMsg}
+        </div>
+      )}
+      {clipErr && (
+        <div className="error-banner" role="alert">
+          {clipErr}
+        </div>
+      )}
+      <div className="screen-actions">
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={!pcOnline || Boolean(clipBusy) || !clipText.trim()}
+          onClick={pushClipboard}
+        >
+          {clipBusy === "set" ? "Mengirim..." : "Kirim ke Laptop"}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={!pcOnline || Boolean(clipBusy)}
+          onClick={pullClipboard}
+        >
+          {clipBusy === "get" ? "Mengambil..." : "Ambil dari Laptop"}
+        </button>
+      </div>
+    </section>
+
     <section className="side-card">
       <div className="side-header">
         <h2 className="side-title">File Manager Laptop</h2>
@@ -591,17 +726,20 @@ export function FileManagerTab({
         </div>
       )}
     </section>
+    </>
   );
 }
 
 export function FleetAndAlertsTab({
   devices,
+  selectedDeviceId,
   auditLogs,
   onSelectDevice,
   onRefresh,
   onUnauthorized,
 }: {
   devices: FleetDeviceItem[];
+  selectedDeviceId: string;
   auditLogs: AuditLogEntry[];
   onSelectDevice: (id: string) => void;
   onRefresh: () => void;
@@ -611,6 +749,23 @@ export function FleetAndAlertsTab({
   const [renameVal, setRenameVal] = useState("");
   const [fleetMsg, setFleetMsg] = useState("");
 
+  const [broadcastText, setBroadcastText] = useState("");
+  const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [broadcastMsg, setBroadcastMsg] = useState("");
+
+  const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
+  const [schedLabel, setSchedLabel] = useState("");
+  const [schedTime, setSchedTime] = useState("08:00");
+  const [schedKind, setSchedKind] = useState<"command" | "power_action" | "wake" | "notify_popup">("command");
+  const [schedValue, setSchedValue] = useState("");
+  const [schedMsg, setSchedMsg] = useState("");
+
+  const [latestRelease, setLatestRelease] = useState<{
+    latestVersion: string;
+    releaseUrl: string;
+    hasRelease: boolean;
+  } | null>(null);
+
   const [botToken, setBotToken] = useState("");
   const [chatId, setChatId] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -618,6 +773,14 @@ export function FleetAndAlertsTab({
   const [alertOnOnline, setAlertOnOnline] = useState(true);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertMsg, setAlertMsg] = useState("");
+
+  async function loadSchedules() {
+    const res = await fetch("/api/schedules", { cache: "no-store" });
+    if (res.ok) {
+      const d = await res.json();
+      setSchedules(Array.isArray(d.schedules) ? d.schedules : []);
+    }
+  }
 
   useEffect(() => {
     fetch("/api/alerts", { cache: "no-store" })
@@ -631,7 +794,83 @@ export function FleetAndAlertsTab({
         setAlertOnOnline(Boolean(d.settings.alert_on_online));
       })
       .catch(() => {});
+    fetch("/api/agent/version", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.latestVersion) setLatestRelease(d);
+      })
+      .catch(() => {});
+    loadSchedules().catch(() => {});
   }, []);
+
+  async function runBroadcast(kind: "power_action" | "notify_popup" | "wake", payload: Record<string, unknown>) {
+    setBroadcastBusy(true);
+    setBroadcastMsg("");
+    try {
+      const res = await fetch("/api/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, payload }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      setBroadcastMsg(data.message || data.error || "Selesai.");
+    } finally {
+      setBroadcastBusy(false);
+    }
+  }
+
+  async function addSchedule(e: React.FormEvent) {
+    e.preventDefault();
+    setSchedMsg("");
+    const devId = selectedDeviceId || devices[0]?.id || "";
+    if (!devId) {
+      setSchedMsg("Pilih laptop terlebih dahulu.");
+      return;
+    }
+    const payload =
+      schedKind === "command"
+        ? { text: schedValue.trim() || schedLabel }
+        : schedKind === "power_action"
+        ? { action: schedValue.trim() || "sleep" }
+        : schedKind === "notify_popup"
+        ? { title: "Jadwal Gatot", message: schedValue.trim() || schedLabel }
+        : {};
+    const res = await fetch("/api/schedules", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: devId,
+        label: schedLabel.trim(),
+        time_hhmm: schedTime,
+        kind: schedKind,
+        payload,
+      }),
+    });
+    if (res.status === 401) {
+      onUnauthorized();
+      return;
+    }
+    const data = await res.json();
+    if (!res.ok) {
+      setSchedMsg(data.error || "Gagal menambah jadwal.");
+      return;
+    }
+    setSchedLabel("");
+    setSchedValue("");
+    setSchedMsg("Jadwal harian berhasil disimpan (WIB).");
+    loadSchedules();
+  }
+
+  async function removeSchedule(id: string) {
+    const res = await fetch(`/api/schedules?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) loadSchedules();
+  }
 
   async function patchDevice(
     deviceId: string,
@@ -713,7 +952,7 @@ export function FleetAndAlertsTab({
                     {dev.name} ({dev.revoked ? "Revoked" : dev.online ? "Online" : "Offline"})
                   </span>
                   <span className="list-sub mono">
-                    {dev.os}
+                    {dev.os} | v{dev.agentVersion || "2.0.0"}
                     {dev.metrics
                       ? ` | CPU ${dev.metrics.cpu}% | RAM ${dev.metrics.mem}%`
                       : ""}
@@ -766,6 +1005,178 @@ export function FleetAndAlertsTab({
                     {dev.revoked ? "Aktifkan" : "Cabut Akses"}
                   </button>
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {latestRelease && (
+          <div className="info-banner inline-row">
+            <span className="mono">
+              Versi agent terbaru: v{latestRelease.latestVersion}
+            </span>
+            <a
+              href={latestRelease.releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary"
+            >
+              GitHub Releases
+            </a>
+          </div>
+        )}
+      </section>
+
+      <section className="side-card">
+        <div className="side-header">
+          <h2 className="side-title">Broadcast ke Semua Laptop Online</h2>
+        </div>
+        <div className="screen-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={broadcastBusy}
+            onClick={() => runBroadcast("power_action", { action: "lock" })}
+          >
+            Kunci Semua
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={broadcastBusy}
+            onClick={() => runBroadcast("power_action", { action: "mute" })}
+          >
+            Mute Semua
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={broadcastBusy}
+            onClick={() => runBroadcast("wake", {})}
+          >
+            Buka Gatot Semua
+          </button>
+        </div>
+        <form
+          className="inline-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!broadcastText.trim()) return;
+            runBroadcast("notify_popup", {
+              title: "Broadcast Gatot",
+              message: broadcastText.trim(),
+            });
+            setBroadcastText("");
+          }}
+        >
+          <input
+            type="text"
+            className="composer-input"
+            placeholder="Kirim popup ke semua laptop online..."
+            value={broadcastText}
+            onChange={(e) => setBroadcastText(e.target.value)}
+            disabled={broadcastBusy}
+          />
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={broadcastBusy || !broadcastText.trim()}
+          >
+            Broadcast
+          </button>
+        </form>
+        {broadcastMsg && (
+          <div className="info-banner" role="status">
+            {broadcastMsg}
+          </div>
+        )}
+      </section>
+
+      <section className="side-card">
+        <div className="side-header">
+          <h2 className="side-title">Jadwal Otomatis Harian (WIB)</h2>
+        </div>
+        <form className="list-stack" onSubmit={addSchedule}>
+          <div className="inline-row">
+            <input
+              type="text"
+              className="composer-input"
+              placeholder="Nama jadwal (mis. Buka Workspace Pagi)"
+              value={schedLabel}
+              onChange={(e) => setSchedLabel(e.target.value)}
+              required
+            />
+            <input
+              type="time"
+              className="device-select"
+              value={schedTime}
+              onChange={(e) => setSchedTime(e.target.value)}
+              required
+            />
+          </div>
+          <div className="inline-row">
+            <select
+              className="device-select"
+              value={schedKind}
+              onChange={(e) =>
+                setSchedKind(
+                  e.target.value as
+                    | "command"
+                    | "power_action"
+                    | "wake"
+                    | "notify_popup"
+                )
+              }
+            >
+              <option value="command">Perintah AI Gatot</option>
+              <option value="power_action">Aksi Daya (lock/sleep/mute)</option>
+              <option value="notify_popup">Popup Pengingat</option>
+              <option value="wake">Buka Gatot Desktop</option>
+            </select>
+            {schedKind !== "wake" && (
+              <input
+                type="text"
+                className="composer-input"
+                placeholder={
+                  schedKind === "power_action"
+                    ? "lock / sleep / mute"
+                    : "Isi perintah atau pesan..."
+                }
+                value={schedValue}
+                onChange={(e) => setSchedValue(e.target.value)}
+              />
+            )}
+            <button type="submit" className="btn-primary">
+              Tambah Jadwal
+            </button>
+          </div>
+        </form>
+        {schedMsg && (
+          <div className="info-banner" role="status">
+            {schedMsg}
+          </div>
+        )}
+        {schedules.length === 0 ? (
+          <div className="brand-sub">Belum ada jadwal otomatis.</div>
+        ) : (
+          <div className="list-stack">
+            {schedules.map((s) => (
+              <div key={s.id} className="list-item">
+                <div className="list-main">
+                  <span className="list-title">
+                    {s.time_hhmm} WIB - {s.label}
+                  </span>
+                  <span className="list-sub mono">
+                    {s.kind}
+                    {s.last_run_date ? ` | Terakhir jalan: ${s.last_run_date}` : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => removeSchedule(s.id)}
+                >
+                  Hapus
+                </button>
               </div>
             ))}
           </div>

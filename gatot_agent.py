@@ -80,6 +80,7 @@ class _ActivityTracker:
 
 
 APP_RUN_NAME = "GatotRemoteAgent"
+AGENT_VERSION = "2.1.0"
 POLL_INTERVAL_SECONDS = 2.5
 
 
@@ -273,6 +274,10 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
             str(payload.get("filename", "upload.bin")),
             str(payload.get("content_base64", "")),
         )
+    if kind == "clipboard_get":
+        return bridge._clipboard_get()
+    if kind == "clipboard_set":
+        return bridge._clipboard_set(str(payload.get("text", "")))
     if kind == "command":
         text = str(payload.get("text", "")).strip()
         history = payload.get("history") if isinstance(payload.get("history"), list) else []
@@ -345,6 +350,7 @@ def main() -> int:
                 "device_key": device_key,
                 "name": device_name,
                 "os": f"{platform.system()} {platform.release()}",
+                "agent_version": AGENT_VERSION,
                 "gatot_ui_open": bridge._is_gatot_desktop_open(),
                 "model": bridge.DEFAULT_TEXT_MODEL,
                 "metrics": bridge._collect_metrics(),

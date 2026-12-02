@@ -28,6 +28,7 @@ export interface FleetDevice {
   display_name: string | null;
   revoked: boolean;
   os: string;
+  agent_version?: string;
   gatot_ui_open: boolean;
   model: string;
   metrics: BridgeMetrics | null;
@@ -70,7 +71,21 @@ export type FleetCommandKind =
   | "notify_popup"
   | "fs_list"
   | "fs_download"
-  | "fs_upload";
+  | "fs_upload"
+  | "clipboard_get"
+  | "clipboard_set";
+
+export interface ScheduleItem {
+  id: string;
+  device_id: string;
+  label: string;
+  time_hhmm: string;
+  kind: "command" | "power_action" | "notify_popup" | "wake";
+  payload: Record<string, unknown>;
+  enabled: boolean;
+  last_run_date: string;
+  created_at: string;
+}
 
 const ONLINE_THRESHOLD_MS = 30_000;
 const ALERT_COOLDOWN_MS = 10 * 60_000;
@@ -280,6 +295,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
   device_key: string;
   name: string;
   os: string;
+  agent_version?: string;
   gatot_ui_open: boolean;
   model: string;
   metrics: BridgeMetrics;
@@ -315,6 +331,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
       device_key: payload.device_key,
       name: payload.name,
       os: payload.os,
+      agent_version: payload.agent_version || "2.0.0",
       gatot_ui_open: payload.gatot_ui_open,
       model: payload.model,
       metrics: payload.metrics,
@@ -357,6 +374,43 @@ export async function upsertDeviceAndClaimCommands(payload: {
           `[Gatot Fleet] Peringatan RAM tinggi di ${label}: RAM ${payload.metrics.mem}% (CPU ${payload.metrics.cpu}%).`
         );
       }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // Check daily due schedules (WIB / UTC+7) for this device
+  try {
+    const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const todayStr = wibNow.toISOString().slice(0, 10);
+    const hhmm = wibNow.toISOString().slice(11, 16);
+    const dueRows = (await sbFetch(
+      `gatot_schedules?device_id=eq.${encodeURIComponent(
+        deviceId
+      )}&enabled=eq.true&time_hhmm=eq.${encodeURIComponent(
+        hhmm
+      )}&last_run_date=neq.${encodeURIComponent(todayStr)}&select=*`
+    )) as ScheduleItem[];
+    for (const sched of dueRows ?? []) {
+      await sbFetch(`gatot_schedules?id=eq.${encodeURIComponent(sched.id)}`, {
+        method: "PATCH",
+        body: { last_run_date: todayStr },
+      });
+      await sbFetch("gatot_commands", {
+        method: "POST",
+        body: {
+          device_id: deviceId,
+          kind: sched.kind,
+          payload: sched.payload ?? {},
+          status: "pending",
+        },
+      });
+      await recordAuditLog(
+        deviceId,
+        existing?.display_name || payload.name,
+        `schedule:${sched.kind}`,
+        `${sched.label} (${sched.time_hhmm} WIB)`
+      );
     }
   } catch {
     // Non-fatal
@@ -458,4 +512,42 @@ export async function dispatchFleetCommand(
   }
 
   throw new Error("Laptop tidak merespons tepat waktu (timeout).");
+}
+
+export async function listSchedules(deviceId?: string): Promise<ScheduleItem[]> {
+  const filter = deviceId
+    ? `device_id=eq.${encodeURIComponent(deviceId)}&`
+    : "";
+  const rows = (await sbFetch(
+    `gatot_schedules?${filter}select=*&order=time_hhmm.asc`
+  )) as ScheduleItem[];
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function createSchedule(input: {
+  device_id: string;
+  label: string;
+  time_hhmm: string;
+  kind: "command" | "power_action" | "notify_popup" | "wake";
+  payload: Record<string, unknown>;
+}) {
+  const rows = (await sbFetch("gatot_schedules", {
+    method: "POST",
+    prefer: "return=representation",
+    body: {
+      device_id: input.device_id,
+      label: input.label.slice(0, 80),
+      time_hhmm: input.time_hhmm,
+      kind: input.kind,
+      payload: input.payload,
+      enabled: true,
+    },
+  })) as ScheduleItem[];
+  return rows?.[0];
+}
+
+export async function deleteSchedule(scheduleId: string) {
+  await sbFetch(`gatot_schedules?id=eq.${encodeURIComponent(scheduleId)}`, {
+    method: "DELETE",
+  });
 }

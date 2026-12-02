@@ -30,6 +30,7 @@ export async function POST(req: Request) {
       device_key: deviceKey,
       name: String(body?.name ?? deviceKey).trim(),
       os: String(body?.os ?? "Windows").trim(),
+      agent_version: String(body?.agent_version ?? "2.0.0").trim(),
       gatot_ui_open: Boolean(body?.gatot_ui_open),
       model: String(body?.model ?? "gemini-4-carbon").trim(),
       metrics: body?.metrics ?? { cpu: 0, mem: 0, net: 0, gpu: -1, tmp: -1 },

@@ -20,6 +20,16 @@ export const metadata: Metadata = {
   title: "Gatot Remote Console | MARK XXXIX",
   description:
     "Konsol web pribadi untuk mengontrol Gatot di PC Windows dari jarak jauh dengan fallback Gemini Cloud.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Gatot",
+  },
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export const viewport: Viewport = {

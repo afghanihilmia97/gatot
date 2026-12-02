@@ -30,7 +30,15 @@ try {
 
     Write-Host "[3/3] Menyiapkan paket distribusi di dist\GatotAgentBundle..." -ForegroundColor Cyan
     if (-not (Test-Path $DistDir)) { New-Item -ItemType Directory -Path $DistDir | Out-Null }
-    Copy-Item (Join-Path $RootDir "dist\GatotAgent.exe") (Join-Path $DistDir "GatotAgent.exe") -Force
+    $builtExe = Join-Path $RootDir "dist\GatotAgent.exe"
+    $hash = (Get-FileHash -Path $builtExe -Algorithm SHA256).Hash
+    [System.IO.File]::WriteAllText((Join-Path $RootDir "dist\GatotAgent.exe.sha256"), "$hash  GatotAgent.exe`n", [System.Text.UTF8Encoding]::new($false))
+    try {
+        Copy-Item $builtExe (Join-Path $DistDir "GatotAgent.exe") -Force
+        Copy-Item (Join-Path $RootDir "dist\GatotAgent.exe.sha256") (Join-Path $DistDir "GatotAgent.exe.sha256") -Force
+    } catch {
+        Write-Host "      Catatan: GatotAgent.exe lama masih berjalan. Jalankan Stop-Process dulu lalu copy manual." -ForegroundColor Yellow
+    }
 
     $apiCfg = Get-Content (Join-Path $RootDir "config\api_keys.json") | ConvertFrom-Json
     $agentCfg = @{

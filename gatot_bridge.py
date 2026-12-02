@@ -402,6 +402,39 @@ def _fs_upload(root_name: str, subpath: str, filename: str, content_base64: str)
     return {"ok": True, "name": safe_name, "size": len(raw), "saved_to": str(dest)}
 
 
+def _clipboard_get() -> dict[str, Any]:
+    if platform.system() != "Windows":
+        raise RuntimeError("Clipboard sync hanya didukung di Windows.")
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        creationflags=_NO_WINDOW,
+    )
+    text = (res.stdout or "")[:20000]
+    return {"ok": True, "text": text, "length": len(text)}
+
+
+def _clipboard_set(text: str) -> dict[str, Any]:
+    if platform.system() != "Windows":
+        raise RuntimeError("Clipboard sync hanya didukung di Windows.")
+    clean = str(text or "")[:20000]
+    b64 = base64.b64encode(clean.encode("utf-8")).decode("ascii")
+    ps = f"$t = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64}')); Set-Clipboard -Value $t"
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        creationflags=_NO_WINDOW,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or "Gagal menulis clipboard.")
+    _record_log("CLIP", f"Clipboard updated ({len(clean)} chars)")
+    return {"ok": True, "length": len(clean), "message": f"Teks ({len(clean)} karakter) disalin ke clipboard laptop."}
+
+
 def _is_gatot_desktop_open() -> bool:
     if platform.system() != "Windows":
         return _UI_REF is not None
