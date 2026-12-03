@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdmin, isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import {
   dispatchFleetCommand,
   type FleetCommandKind,
@@ -34,10 +34,11 @@ const ALLOWED_KINDS = new Set<FleetCommandKind>([
 ]);
 
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
-  if (!(await isAdmin())) {
+  if (ctx.role !== "admin") {
     return NextResponse.json(
       { ok: false, error: "Mode Viewer hanya bisa melihat status (tidak bisa menjalankan aksi kontrol)." },
       { status: 403 }
@@ -63,7 +64,7 @@ export async function POST(req: Request) {
     body?.payload && typeof body.payload === "object" ? body.payload : {};
 
   try {
-    const devices = await listFleetDevices();
+    const devices = await listFleetDevices(ctx.userId);
     const requestedId =
       typeof body?.deviceId === "string" ? body.deviceId.trim() : "";
     const target =

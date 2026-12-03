@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import {
   dispatchFleetCommand,
   type FleetCommandKind,
@@ -8,7 +8,8 @@ import {
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated || ctx.role !== "admin") {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   if (!isFleetConfigured()) {
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
     body?.payload && typeof body.payload === "object" ? body.payload : {};
 
   try {
-    const devices = await listFleetDevices();
+    const devices = await listFleetDevices(ctx.userId);
     const onlineDevices = devices.filter((d) => d.online && !d.revoked);
     if (onlineDevices.length === 0) {
       return NextResponse.json(

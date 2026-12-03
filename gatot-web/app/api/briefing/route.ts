@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { callGeminiCloudFallback } from "@/lib/bridge";
 import {
   getAlertSettings,
@@ -9,7 +9,8 @@ import {
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   if (!isFleetConfigured()) {
@@ -20,7 +21,7 @@ export async function POST(req: Request) {
   const sendToTelegram = Boolean(body?.sendToTelegram);
 
   try {
-    const devices = await listFleetDevices();
+    const devices = await listFleetDevices(ctx.userId);
     const summaryLines = devices.map((d) => {
       const name = d.display_name || d.name;
       const status = d.online ? "Online" : "Offline";

@@ -1,23 +1,30 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { fetchBridge } from "@/lib/bridge";
 import { dispatchFleetCommand, isFleetConfigured, listFleetDevices } from "@/lib/fleet";
 
-async function resolveDeviceId(requestedId: string | null): Promise<string | null> {
-  if (requestedId) return requestedId;
-  const devices = await listFleetDevices();
+async function resolveDeviceId(
+  requestedId: string | null,
+  ownerId: string | null
+): Promise<string | null> {
+  const devices = await listFleetDevices(ownerId);
+  if (requestedId) {
+    const match = devices.find((d) => d.id === requestedId);
+    return match ? match.id : null;
+  }
   return devices.find((d) => d.online)?.id ?? null;
 }
 
 export async function GET(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     if (isFleetConfigured()) {
       const { searchParams } = new URL(req.url);
-      const deviceId = await resolveDeviceId(searchParams.get("deviceId"));
+      const deviceId = await resolveDeviceId(searchParams.get("deviceId"), ctx.userId);
       const monitorIdx = Number(searchParams.get("monitor") ?? "1");
       if (!deviceId) {
         return NextResponse.json(

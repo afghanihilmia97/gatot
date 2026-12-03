@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import {
   isFleetConfigured,
+  listFleetDevices,
   recordAuditLog,
   updateDeviceMeta,
 } from "@/lib/fleet";
 
 export async function PATCH(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+  if (ctx.role !== "admin") {
+    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
   }
   if (!isFleetConfigured()) {
     return NextResponse.json(
@@ -23,6 +28,14 @@ export async function PATCH(req: Request) {
     return NextResponse.json(
       { ok: false, error: "deviceId wajib diisi." },
       { status: 400 }
+    );
+  }
+
+  const owned = await listFleetDevices(ctx.userId);
+  if (!owned.some((d) => d.id === deviceId)) {
+    return NextResponse.json(
+      { ok: false, error: "Laptop tidak ditemukan pada akun ini." },
+      { status: 404 }
     );
   }
 

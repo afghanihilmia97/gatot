@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { fetchBridge } from "@/lib/bridge";
 import {
   dispatchFleetCommand,
@@ -8,7 +8,8 @@ import {
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
@@ -22,11 +23,11 @@ export async function POST(req: Request) {
 
   try {
     if (isFleetConfigured()) {
-      let deviceId = typeof body?.deviceId === "string" ? body.deviceId.trim() : "";
-      if (!deviceId) {
-        const devices = await listFleetDevices();
-        deviceId = devices.find((d) => d.online)?.id ?? "";
-      }
+      const requestedId = typeof body?.deviceId === "string" ? body.deviceId.trim() : "";
+      const devices = await listFleetDevices(ctx.userId);
+      const deviceId = requestedId
+        ? devices.find((d) => d.id === requestedId)?.id ?? ""
+        : devices.find((d) => d.online)?.id ?? "";
       if (!deviceId) {
         return NextResponse.json(
           { ok: false, error: "Tidak ada laptop yang online." },

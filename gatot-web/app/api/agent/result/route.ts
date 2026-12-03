@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import {
   completeFleetCommand,
   isFleetConfigured,
-  verifyAgentAuth,
+  resolveAgentTenant,
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!verifyAgentAuth(req)) {
+  const tenant = await resolveAgentTenant(req);
+  if (!tenant.ok) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   if (!isFleetConfigured()) {

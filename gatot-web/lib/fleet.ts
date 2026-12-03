@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { BridgeLogEntry, BridgeMetrics } from "./bridge";
+import { findSaasUserBySecret } from "./saas";
 
 export interface BatteryInfo {
   present: boolean;
@@ -201,6 +202,35 @@ export function verifyAgentAuth(req: Request): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+export async function resolveAgentTenant(
+  req: Request
+): Promise<{ ok: boolean; ownerId: string | null; deviceLimit: number; error?: string }> {
+  if (verifyAgentAuth(req)) {
+    return { ok: true, ownerId: null, deviceLimit: 999 };
+  }
+  const header = req.headers.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) {
+    return { ok: false, ownerId: null, deviceLimit: 0, error: "Unauthorized" };
+  }
+  const token = header.slice(7).trim();
+  try {
+    const user = await findSaasUserBySecret(token);
+    if (!user) {
+      return { ok: false, ownerId: null, deviceLimit: 0, error: "Invalid agent_secret" };
+    }
+    if (user.status === "suspended") {
+      return { ok: false, ownerId: null, deviceLimit: 0, error: "Account suspended" };
+    }
+    return {
+      ok: true,
+      ownerId: user.id,
+      deviceLimit: Math.max(1, Number(user.device_limit ?? 2)),
+    };
+  } catch {
+    return { ok: false, ownerId: null, deviceLimit: 0, error: "Auth lookup failed" };
+  }
+}
+
 async function sbFetch(
   path: string,
   options: {
@@ -251,9 +281,17 @@ async function sbFetch(
   return data;
 }
 
-export async function listFleetDevices(): Promise<FleetDevice[]> {
+export async function listFleetDevices(
+  ownerId?: string | null
+): Promise<FleetDevice[]> {
+  let ownerFilter = "";
+  if (typeof ownerId === "string" && ownerId.length > 0) {
+    ownerFilter = `&owner_id=eq.${encodeURIComponent(ownerId)}`;
+  } else if (ownerId === null) {
+    ownerFilter = "&owner_id=is.null";
+  }
   const rows = (await sbFetch(
-    "gatot_devices?select=*&order=last_seen_at.desc"
+    `gatot_devices?select=*${ownerFilter}&order=last_seen_at.desc`
   )) as Array<Omit<FleetDevice, "online">>;
   const now = Date.now();
   return (rows ?? []).map((row) => ({
@@ -270,7 +308,8 @@ export async function recordAuditLog(
   deviceId: string | null,
   deviceName: string,
   action: string,
-  detail: string
+  detail: string,
+  ownerId?: string | null
 ) {
   try {
     await sbFetch("gatot_audit_logs", {
@@ -280,6 +319,7 @@ export async function recordAuditLog(
         device_name: deviceName,
         action,
         detail: detail.slice(0, 300),
+        ...(ownerId ? { owner_id: ownerId } : {}),
       },
     });
   } catch {
@@ -287,10 +327,19 @@ export async function recordAuditLog(
   }
 }
 
-export async function listAuditLogs(limit = 25): Promise<AuditLogEntry[]> {
+export async function listAuditLogs(
+  limit = 25,
+  ownerId?: string | null
+): Promise<AuditLogEntry[]> {
   try {
+    let ownerFilter = "";
+    if (typeof ownerId === "string" && ownerId.length > 0) {
+      ownerFilter = `&owner_id=eq.${encodeURIComponent(ownerId)}`;
+    } else if (ownerId === null) {
+      ownerFilter = "&owner_id=is.null";
+    }
     const rows = (await sbFetch(
-      `gatot_audit_logs?select=*&order=created_at.desc&limit=${limit}`
+      `gatot_audit_logs?select=*${ownerFilter}&order=created_at.desc&limit=${limit}`
     )) as AuditLogEntry[];
     return Array.isArray(rows) ? rows : [];
   } catch {
@@ -385,20 +434,37 @@ export async function upsertDeviceAndClaimCommands(payload: {
   processes?: ProcessItem[];
   activity?: ActivityItem[];
   logs: BridgeLogEntry[];
+  owner_id?: string | null;
+  device_limit?: number;
 }) {
   const existingRows = (await sbFetch(
     `gatot_devices?device_key=eq.${encodeURIComponent(
       payload.device_key
-    )}&select=id,revoked,display_name,last_seen_at`
+    )}&select=id,revoked,display_name,last_seen_at,owner_id`
   )) as Array<{
     id: string;
     revoked: boolean;
     display_name: string | null;
     last_seen_at: string;
+    owner_id?: string | null;
   }>;
   const existing = existingRows?.[0];
   if (existing?.revoked) {
     return { device_id: existing.id, revoked: true, pending_commands: [] };
+  }
+
+  // Enforce SaaS tenant device quota when registering a brand-new laptop
+  if (!existing && payload.owner_id && payload.device_limit) {
+    const owned = (await sbFetch(
+      `gatot_devices?owner_id=eq.${encodeURIComponent(
+        payload.owner_id
+      )}&revoked=eq.false&select=id`
+    )) as Array<{ id: string }>;
+    if ((owned?.length ?? 0) >= payload.device_limit) {
+      throw new Error(
+        `Kuota laptop paket Anda penuh (${payload.device_limit} laptop). Upgrade paket di portal Gatot SaaS.`
+      );
+    }
   }
 
   const wasLongOffline =
@@ -411,6 +477,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
     prefer: "resolution=merge-duplicates,return=representation",
     body: {
       device_key: payload.device_key,
+      ...(payload.owner_id ? { owner_id: payload.owner_id } : {}),
       name: payload.name,
       os: payload.os,
       agent_version: payload.agent_version || "2.0.0",

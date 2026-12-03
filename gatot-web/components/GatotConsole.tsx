@@ -141,7 +141,20 @@ export default function GatotConsole() {
   const [authLoading, setAuthLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionRole, setSessionRole] = useState<"admin" | "viewer">("admin");
+  const [saasUser, setSaasUser] = useState<{
+    id: string;
+    email: string;
+    fullName: string;
+    plan: string;
+    deviceLimit: number;
+    agentSecret: string;
+  } | null>(null);
   const [passcodeRequired, setPasscodeRequired] = useState(true);
+  const [authTab, setAuthTab] = useState<"saas_login" | "saas_signup" | "passcode">("saas_login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authFullName, setAuthFullName] = useState("");
+  const [authPlan, setAuthPlan] = useState("personal");
   const [passcode, setPasscode] = useState("");
   const [authError, setAuthError] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -248,6 +261,7 @@ export default function GatotConsole() {
         if (!active) return;
         setAuthenticated(Boolean(data.authenticated));
         setSessionRole(data.role === "viewer" ? "viewer" : "admin");
+        setSaasUser(data.user || null);
         setPasscodeRequired(Boolean(data.passcodeRequired));
       } catch {
         if (!active) return;
@@ -340,30 +354,71 @@ export default function GatotConsole() {
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setAuthError("");
-    if (!passcode.trim()) {
-      setAuthError("Masukkan passcode terlebih dahulu.");
-      return;
-    }
     setAuthSubmitting(true);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passcode }),
-      });
+      let res: Response;
+      if (authTab === "saas_signup") {
+        res = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullName: authFullName,
+            email: authEmail,
+            password: authPassword,
+            plan: authPlan,
+          }),
+        });
+      } else if (authTab === "saas_login") {
+        res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: authEmail, password: authPassword }),
+        });
+      } else {
+        if (!passcode.trim()) {
+          setAuthError("Masukkan passcode terlebih dahulu.");
+          setAuthSubmitting(false);
+          return;
+        }
+        res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ passcode }),
+        });
+      }
       const data = await res.json();
       if (!res.ok) {
-        setAuthError(data.error || "Login gagal.");
+        setAuthError(data.error || "Autentikasi gagal.");
         return;
       }
       setPasscode("");
+      setAuthPassword("");
       setSessionRole(data.role === "viewer" ? "viewer" : "admin");
+      setSaasUser(data.user || null);
       setAuthenticated(true);
     } catch {
-      setAuthError("Tidak bisa menghubungi server login.");
+      setAuthError("Tidak bisa menghubungi server autentikasi.");
     } finally {
       setAuthSubmitting(false);
     }
+  }
+
+  function downloadAgentConfig() {
+    if (!saasUser?.agentSecret) return;
+    const cfg = {
+      server_url: typeof window !== "undefined" ? window.location.origin : "https://gatot-web.vercel.app",
+      fleet_secret: saasUser.agentSecret,
+      device_name: "LAPTOP-SAYA",
+    };
+    const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gatot_agent.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   async function handleLogout() {
@@ -784,27 +839,142 @@ export default function GatotConsole() {
     return (
       <main className="gate-shell">
         <form className="gate-card" onSubmit={handleLogin}>
-          <div className="gate-brand">Gatot MARK XXXIX</div>
-          <h1 className="gate-title">Masuk ke Remote Console</h1>
-          <p className="gate-desc">
-            Konsol ini terhubung ke PC Windows pribadi kamu. Masukkan passcode
-            yang diatur di environment Vercel untuk melanjutkan.
-          </p>
-          <div className="field-group">
-            <label htmlFor="passcode-input" className="field-label">
-              Passcode Akses
-            </label>
-            <input
-              id="passcode-input"
-              type="password"
-              className="text-input"
-              placeholder="Masukkan passcode"
-              autoComplete="current-password"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              disabled={authSubmitting}
-            />
+          <div className="gate-brand">Gatot Remote Fleet SaaS</div>
+          <h1 className="gate-title">
+            {authTab === "saas_signup"
+              ? "Daftar Akun SaaS"
+              : authTab === "saas_login"
+              ? "Masuk ke Konsol Gatot"
+              : "Akses Passcode Cepat"}
+          </h1>
+          <div className="rail-tabs" role="tablist" aria-label="Metode masuk">
+            <button
+              type="button"
+              role="tab"
+              className="rail-tab"
+              aria-selected={authTab === "saas_login"}
+              onClick={() => {
+                setAuthTab("saas_login");
+                setAuthError("");
+              }}
+            >
+              Email SaaS
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="rail-tab"
+              aria-selected={authTab === "saas_signup"}
+              onClick={() => {
+                setAuthTab("saas_signup");
+                setAuthError("");
+              }}
+            >
+              Daftar Baru
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="rail-tab"
+              aria-selected={authTab === "passcode"}
+              onClick={() => {
+                setAuthTab("passcode");
+                setAuthError("");
+              }}
+            >
+              Passcode
+            </button>
           </div>
+
+          {authTab === "passcode" ? (
+            <div className="field-group">
+              <label htmlFor="passcode-input" className="field-label">
+                Passcode Owner / Viewer
+              </label>
+              <input
+                id="passcode-input"
+                type="password"
+                className="text-input"
+                placeholder="Masukkan passcode"
+                autoComplete="current-password"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                disabled={authSubmitting}
+              />
+            </div>
+          ) : (
+            <>
+              {authTab === "saas_signup" && (
+                <div className="field-group">
+                  <label htmlFor="saas-name" className="field-label">
+                    Nama Lengkap
+                  </label>
+                  <input
+                    id="saas-name"
+                    type="text"
+                    required
+                    className="text-input"
+                    placeholder="Nama kamu"
+                    value={authFullName}
+                    onChange={(e) => setAuthFullName(e.target.value)}
+                    disabled={authSubmitting}
+                  />
+                </div>
+              )}
+              <div className="field-group">
+                <label htmlFor="saas-email" className="field-label">
+                  Email Akun
+                </label>
+                <input
+                  id="saas-email"
+                  type="email"
+                  required
+                  className="text-input"
+                  placeholder="nama@email.com"
+                  autoComplete="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  disabled={authSubmitting}
+                />
+              </div>
+              <div className="field-group">
+                <label htmlFor="saas-pass" className="field-label">
+                  Password
+                </label>
+                <input
+                  id="saas-pass"
+                  type="password"
+                  required
+                  minLength={8}
+                  className="text-input"
+                  placeholder="Minimal 8 karakter"
+                  autoComplete={authTab === "saas_signup" ? "new-password" : "current-password"}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  disabled={authSubmitting}
+                />
+              </div>
+              {authTab === "saas_signup" && (
+                <div className="field-group">
+                  <label htmlFor="saas-plan" className="field-label">
+                    Paket SaaS
+                  </label>
+                  <select
+                    id="saas-plan"
+                    className="device-select"
+                    value={authPlan}
+                    onChange={(e) => setAuthPlan(e.target.value)}
+                    disabled={authSubmitting}
+                  >
+                    <option value="personal">Personal (2 Laptop)</option>
+                    <option value="power">Power User (5 Laptop)</option>
+                    <option value="team">Team / Office (25 Laptop)</option>
+                  </select>
+                </div>
+              )}
+            </>
+          )}
+
           {authError && (
             <div className="error-banner" role="alert">
               {authError}
@@ -815,7 +985,11 @@ export default function GatotConsole() {
             className="btn-primary"
             disabled={authSubmitting}
           >
-            {authSubmitting ? "Memverifikasi..." : "Buka Konsol Gatot"}
+            {authSubmitting
+              ? "Memverifikasi..."
+              : authTab === "saas_signup"
+              ? "Buat Akun & Masuk"
+              : "Buka Konsol Gatot"}
           </button>
         </form>
       </main>
@@ -1001,6 +1175,16 @@ export default function GatotConsole() {
                   ))}
                 </select>
               </>
+            )}
+            {saasUser && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={downloadAgentConfig}
+                title={`Paket ${saasUser.plan} (maks ${saasUser.deviceLimit} laptop)`}
+              >
+                Unduh Config Agent ({saasUser.plan})
+              </button>
             )}
             {sessionRole === "viewer" && (
               <div className="status-pill" aria-live="polite">

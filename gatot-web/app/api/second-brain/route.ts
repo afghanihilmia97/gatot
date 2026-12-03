@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { callGeminiCloudFallback } from "@/lib/bridge";
 import {
   dispatchFleetCommand,
@@ -8,7 +8,8 @@ import {
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   if (!isFleetConfigured()) {
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const devices = await listFleetDevices();
+    const devices = await listFleetDevices(ctx.userId);
     const target =
       devices.find((d) => d.id === requestedId) ||
       devices.find((d) => d.online) ||

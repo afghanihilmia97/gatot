@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
-import { getSessionRole, isPasscodeRequired } from "@/lib/auth";
+import { getSessionContext, isPasscodeRequired } from "@/lib/auth";
 
 export async function GET() {
-  const role = await getSessionRole();
+  const ctx = await getSessionContext();
   return NextResponse.json({
-    authenticated: role !== null,
-    role: role ?? "viewer",
+    authenticated: ctx.authenticated,
+    role: ctx.role ?? "viewer",
     passcodeRequired: isPasscodeRequired(),
+    user: ctx.userId
+      ? {
+          id: ctx.userId,
+          email: ctx.email,
+          fullName: ctx.fullName,
+          plan: ctx.plan,
+          deviceLimit: ctx.deviceLimit,
+          agentSecret: ctx.agentSecret,
+        }
+      : null,
   });
 }

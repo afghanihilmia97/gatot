@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import {
   isFleetConfigured,
+  resolveAgentTenant,
   upsertDeviceAndClaimCommands,
-  verifyAgentAuth,
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!verifyAgentAuth(req)) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  const tenant = await resolveAgentTenant(req);
+  if (!tenant.ok) {
+    return NextResponse.json(
+      { ok: false, error: tenant.error || "Unauthorized" },
+      { status: 401 }
+    );
   }
   if (!isFleetConfigured()) {
     return NextResponse.json(
@@ -28,6 +32,8 @@ export async function POST(req: Request) {
 
     const res = await upsertDeviceAndClaimCommands({
       device_key: deviceKey,
+      owner_id: tenant.ownerId,
+      device_limit: tenant.deviceLimit,
       name: String(body?.name ?? deviceKey).trim(),
       os: String(body?.os ?? "Windows").trim(),
       agent_version: String(body?.agent_version ?? "2.0.0").trim(),

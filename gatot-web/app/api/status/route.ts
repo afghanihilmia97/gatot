@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { fetchBridge, getBridgeConfig } from "@/lib/bridge";
 import { isFleetConfigured, listAuditLogs, listFleetDevices } from "@/lib/fleet";
 
 export async function GET(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
@@ -16,8 +17,8 @@ export async function GET(req: Request) {
   if (isFleetConfigured()) {
     try {
       const [devices, auditLogs] = await Promise.all([
-        listFleetDevices(),
-        listAuditLogs(20),
+        listFleetDevices(ctx.userId),
+        listAuditLogs(20, ctx.userId),
       ]);
       const selected =
         devices.find((d) => d.id === requestedDeviceId) ||

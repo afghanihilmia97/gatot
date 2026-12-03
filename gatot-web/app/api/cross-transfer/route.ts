@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdmin } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import {
   dispatchFleetCommand,
   isFleetConfigured,
@@ -7,7 +7,8 @@ import {
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!(await isAdmin())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated || ctx.role !== "admin") {
     return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
   }
   if (!isFleetConfigured()) {
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const devices = await listFleetDevices();
+    const devices = await listFleetDevices(ctx.userId);
     const src = devices.find((d) => d.id === sourceId && d.online);
     const dst = devices.find((d) => d.id === targetId && d.online);
     if (!src || !dst) {

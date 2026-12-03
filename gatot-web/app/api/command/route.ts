@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import {
   callGeminiCloudFallback,
   type ChatHistoryItem,
@@ -14,7 +14,8 @@ import {
 } from "@/lib/fleet";
 
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
+  const ctx = await getSessionContext();
+  if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
@@ -78,7 +79,7 @@ export async function POST(req: Request) {
 
   if (isFleetConfigured()) {
     try {
-      const devices = await listFleetDevices();
+      const devices = await listFleetDevices(ctx.userId);
       const targetDevice =
         devices.find((d) => d.id === requestedDeviceId) ||
         devices.find((d) => d.online) ||
