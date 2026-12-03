@@ -17,6 +17,8 @@ export async function POST(req: Request) {
   const duration = Number.isFinite(rawDuration)
     ? Math.max(3, Math.min(Math.round(rawDuration), 20))
     : 10;
+  const rawMonitor = Number(body?.monitor_idx ?? 1);
+  const monitorIdx = Number.isFinite(rawMonitor) ? Math.max(0, Math.round(rawMonitor)) : 1;
 
   try {
     if (isFleetConfigured()) {
@@ -34,7 +36,7 @@ export async function POST(req: Request) {
       const clip = await dispatchFleetCommand(
         deviceId,
         "screen_record",
-        { duration },
+        { duration, monitor_idx: monitorIdx },
         (duration + 25) * 1000
       );
       return NextResponse.json(clip);

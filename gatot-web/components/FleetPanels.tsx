@@ -930,6 +930,8 @@ export function FleetAndAlertsTab({
   const [alertMsg, setAlertMsg] = useState("");
   const [wolMac, setWolMac] = useState("");
   const [wolMsg, setWolMsg] = useState("");
+  const [updatingOta, setUpdatingOta] = useState(false);
+  const [otaMsg, setOtaMsg] = useState("");
 
   async function loadSchedules() {
     const res = await fetch("/api/schedules", { cache: "no-store" });
@@ -1173,18 +1175,47 @@ export function FleetAndAlertsTab({
           </div>
         )}
         {latestRelease && (
-          <div className="info-banner inline-row">
-            <span className="mono">
-              Versi agent terbaru: v{latestRelease.latestVersion}
-            </span>
-            <a
-              href={latestRelease.releaseUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-secondary"
-            >
-              GitHub Releases
-            </a>
+          <div className="info-banner list-stack">
+            <div className="inline-row">
+              <span className="mono">
+                Versi agent terbaru: v{latestRelease.latestVersion}
+              </span>
+              <a
+                href={latestRelease.releaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary"
+              >
+                GitHub Releases
+              </a>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={updatingOta}
+                onClick={async () => {
+                  setUpdatingOta(true);
+                  setOtaMsg("Mengunduh & memverifikasi SHA-256 di laptop...");
+                  try {
+                    const res = await fetch("/api/device-action", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        deviceId: selectedDeviceId || undefined,
+                        kind: "self_update",
+                        payload: {},
+                      }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    setOtaMsg(d.message || d.error || "Selesai.");
+                  } finally {
+                    setUpdatingOta(false);
+                  }
+                }}
+              >
+                {updatingOta ? "Updating..." : "Update Agent (OTA)"}
+              </button>
+            </div>
+            {otaMsg && <div className="brand-sub">{otaMsg}</div>}
           </div>
         )}
       </section>

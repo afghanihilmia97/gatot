@@ -26,6 +26,7 @@ const ALLOWED_KINDS = new Set<FleetCommandKind>([
   "wol_wake",
   "open_url",
   "focus_mode",
+  "self_update",
 ]);
 
 export async function POST(req: Request) {

@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import io
+import json
 import os
 import platform
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+import urllib.request
 import uuid
 import webbrowser
 import zipfile
@@ -387,4 +391,81 @@ def start_focus_mode(minutes: int = 25, blocked_apps: list[str] | None = None) -
         "minutes": mins,
         "blocked": blocked,
         "message": f"Mode Fokus aktif selama {mins} menit.",
+    }
+
+
+def self_update_from_github(repo: str = "afghanihilmia97/gatot") -> dict[str, Any]:
+    if not getattr(sys, "frozen", False):
+        raise RuntimeError(
+            "OTA Update hanya berlaku saat berjalan sebagai GatotAgent.exe (bukan mode script Python)."
+        )
+
+    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+    req = urllib.request.Request(
+        api_url,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "GatotAgent/3.1"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        rel = json.loads(resp.read().decode("utf-8"))
+
+    tag = str(rel.get("tag_name") or "").strip()
+    assets = rel.get("assets") or []
+    exe_asset = next((a for a in assets if str(a.get("name", "")).lower() == "gatotagent.exe"), None)
+    sha_asset = next((a for a in assets if str(a.get("name", "")).lower() == "gatotagent.exe.sha256"), None)
+
+    if not exe_asset or not sha_asset:
+        raise RuntimeError(
+            "Release terbaru di GitHub belum menyertakan file GatotAgent.exe dan GatotAgent.exe.sha256."
+        )
+
+    sha_req = urllib.request.Request(sha_asset["browser_download_url"], headers={"User-Agent": "GatotAgent/3.1"})
+    with urllib.request.urlopen(sha_req, timeout=20) as resp:
+        expected_sha = resp.read().decode("utf-8").strip().split()[0].lower()
+
+    if len(expected_sha) != 64:
+        raise RuntimeError("Format file GatotAgent.exe.sha256 tidak valid.")
+
+    tmp_dir = Path(tempfile.gettempdir())
+    new_exe = tmp_dir / f"GatotAgent_update_{int(time.time())}.exe"
+    exe_req = urllib.request.Request(exe_asset["browser_download_url"], headers={"User-Agent": "GatotAgent/3.1"})
+    hasher = hashlib.sha256()
+    with urllib.request.urlopen(exe_req, timeout=120) as resp, new_exe.open("wb") as out:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+            out.write(chunk)
+
+    actual_sha = hasher.hexdigest().lower()
+    if actual_sha != expected_sha:
+        new_exe.unlink(missing_ok=True)
+        raise RuntimeError("Verifikasi SHA-256 gagal! Update dibatalkan demi keamanan.")
+
+    current_exe = Path(sys.executable).resolve()
+    bat_path = tmp_dir / f"gatot_swap_{int(time.time())}.bat"
+    bat_content = (
+        "@echo off\r\n"
+        "ping 127.0.0.1 -n 4 >nul\r\n"
+        f'move /Y "{new_exe}" "{current_exe}" >nul\r\n'
+        f'start "" "{current_exe}"\r\n'
+        f'del "%~f0"\r\n'
+    )
+    bat_path.write_text(bat_content, encoding="utf-8")
+
+    def _swap_and_exit():
+        time.sleep(1.5)
+        subprocess.Popen(
+            ["cmd.exe", "/c", str(bat_path)],
+            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW,
+        )
+        os._exit(0)
+
+    threading.Thread(target=_swap_and_exit, daemon=True).start()
+    bridge._record_log("UPDATE", f"Verified SHA-256 and updating to {tag}")
+    return {
+        "ok": True,
+        "version": tag,
+        "sha256": actual_sha[:16],
+        "message": f"Update ke {tag} terverifikasi SHA-256. GatotAgent sedang restart otomatis...",
     }

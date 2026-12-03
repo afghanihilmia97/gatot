@@ -49,6 +49,7 @@ export interface FleetDevice {
   revoked: boolean;
   os: string;
   agent_version?: string;
+  paused?: boolean;
   gatot_ui_open: boolean;
   model: string;
   metrics: BridgeMetrics | null;
@@ -106,7 +107,8 @@ export type FleetCommandKind =
   | "smart_cleanup"
   | "wol_wake"
   | "open_url"
-  | "focus_mode";
+  | "focus_mode"
+  | "self_update";
 
 export interface MacroItem {
   id: string;
@@ -348,6 +350,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
   name: string;
   os: string;
   agent_version?: string;
+  paused?: boolean;
   gatot_ui_open: boolean;
   model: string;
   metrics: BridgeMetrics;
@@ -385,6 +388,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
       name: payload.name,
       os: payload.os,
       agent_version: payload.agent_version || "2.0.0",
+      paused: Boolean(payload.paused),
       gatot_ui_open: payload.gatot_ui_open,
       model: payload.model,
       metrics: payload.metrics,

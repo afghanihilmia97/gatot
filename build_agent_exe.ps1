@@ -16,6 +16,7 @@ try {
         --noconsole `
         --name "GatotAgent" `
         --hidden-import "google.genai" `
+        --hidden-import "pystray._win32" `
         --hidden-import "actions.open_app" `
         --hidden-import "actions.open_virtual_office" `
         --hidden-import "actions.web_search" `

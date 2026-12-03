@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthenticated } from "@/lib/auth";
 
 const GITHUB_REPO = "afghanihilmia97/gatot";
-const CURRENT_EXPECTED_VERSION = "2.1.0";
+const CURRENT_EXPECTED_VERSION = "3.1.0";
 
 export async function GET() {
   if (!(await isAuthenticated())) {

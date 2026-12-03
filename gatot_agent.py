@@ -81,8 +81,58 @@ class _ActivityTracker:
 
 
 APP_RUN_NAME = "GatotRemoteAgent"
-AGENT_VERSION = "3.0.0"
+AGENT_VERSION = "3.1.0"
 POLL_INTERVAL_SECONDS = 2.5
+_PAUSED = False
+
+
+def _start_system_tray() -> None:
+    if platform.system() != "Windows":
+        return
+    try:
+        import pystray
+        from PIL import Image, ImageDraw
+
+        img = Image.new("RGBA", (64, 64), (7, 13, 18, 255))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((4, 4, 60, 60), radius=12, fill=(13, 23, 31, 255), outline=(34, 193, 220, 255), width=4)
+        draw.rectangle((18, 20, 46, 28), fill=(34, 193, 220, 255))
+        draw.rectangle((28, 28, 36, 46), fill=(34, 193, 220, 255))
+
+        def _toggle_pause(icon, item):
+            global _PAUSED
+            _PAUSED = not _PAUSED
+            bridge._record_log("TRAY", "Privacy Mode ON (Remote Paused)" if _PAUSED else "Privacy Mode OFF (Remote Active)")
+            icon.update_menu()
+
+        def _open_gatot(icon, item):
+            try:
+                bridge._wake_gatot_desktop()
+            except Exception:
+                pass
+
+        def _quit_app(icon, item):
+            icon.stop()
+            os._exit(0)
+
+        menu = pystray.Menu(
+            pystray.MenuItem(
+                lambda _: f"Gatot Agent v{AGENT_VERSION} ({'Dijeda' if _PAUSED else 'Aktif'})",
+                None,
+                enabled=False,
+            ),
+            pystray.MenuItem(
+                "Jeda Remote (Mode Privasi)",
+                _toggle_pause,
+                checked=lambda _: _PAUSED,
+            ),
+            pystray.MenuItem("Buka Gatot Desktop", _open_gatot),
+            pystray.MenuItem("Keluar", _quit_app),
+        )
+        icon = pystray.Icon("GatotAgent", img, f"Gatot Remote Agent v{AGENT_VERSION}", menu)
+        threading.Thread(target=icon.run, daemon=True).start()
+    except Exception:
+        pass
 
 
 def _exe_dir() -> Path:
@@ -232,10 +282,12 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
     payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
 
     if kind == "screen":
-        return bridge._capture_screen_jpeg()
+        monitor_idx = int(payload.get("monitor_idx", 1))
+        return bridge._capture_screen_jpeg(monitor_idx=monitor_idx)
     if kind == "screen_record":
         duration = int(payload.get("duration", 10))
-        return bridge._record_screen_clip(duration_sec=duration)
+        monitor_idx = int(payload.get("monitor_idx", 1))
+        return bridge._record_screen_clip(duration_sec=duration, monitor_idx=monitor_idx)
     if kind == "camera":
         return bridge._capture_camera_jpeg()
     if kind == "location":
@@ -250,6 +302,7 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
             float(payload.get("y_ratio", 0.5)),
             str(payload.get("button", "left")),
             bool(payload.get("double", False)),
+            int(payload.get("monitor_idx", 1)),
         )
     if kind == "power_action":
         return bridge._power_action(str(payload.get("action", "")))
@@ -306,6 +359,8 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
             int(payload.get("minutes", 25)),
             payload.get("blocked_apps") if isinstance(payload.get("blocked_apps"), list) else [],
         )
+    if kind == "self_update":
+        return v4.self_update_from_github()
     if kind == "command":
         text = str(payload.get("text", "")).strip()
         history = payload.get("history") if isinstance(payload.get("history"), list) else []
@@ -329,6 +384,7 @@ def main() -> int:
         return 1
 
     _register_windows_startup()
+    _start_system_tray()
     tracker = _ActivityTracker()
     bridge._record_log("AGENT", f"Outbound agent started for {device_name} -> {hub_url}")
 
@@ -382,6 +438,7 @@ def main() -> int:
                 "name": device_name,
                 "os": f"{platform.system()} {platform.release()}",
                 "agent_version": AGENT_VERSION,
+                "paused": _PAUSED,
                 "gatot_ui_open": bridge._is_gatot_desktop_open(),
                 "model": bridge.DEFAULT_TEXT_MODEL,
                 "metrics": bridge._collect_metrics(),
@@ -393,7 +450,7 @@ def main() -> int:
             }
 
             resp = _http_post_json(heartbeat_url, fleet_secret, hb_payload, timeout=12)
-            pending = resp.get("pending_commands") or []
+            pending = [] if _PAUSED else (resp.get("pending_commands") or [])
 
             for job in pending:
                 cmd_id = str(job.get("id", ""))

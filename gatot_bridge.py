@@ -253,13 +253,28 @@ def _kill_process(pid: int) -> dict[str, Any]:
     return {"ok": True, "pid": pid, "name": name, "message": f"Proses {name} (PID {pid}) berhasil ditutup."}
 
 
-def _remote_click(x_ratio: float, y_ratio: float, button: str = "left", double: bool = False) -> dict[str, Any]:
+def _pick_monitor(sct: Any, monitor_idx: int = 1) -> dict[str, Any]:
+    total = len(sct.monitors)
+    if monitor_idx == 0:
+        return sct.monitors[0]
+    if 1 <= monitor_idx < total:
+        return sct.monitors[monitor_idx]
+    return sct.monitors[1] if total > 1 else sct.monitors[0]
+
+
+def _remote_click(
+    x_ratio: float,
+    y_ratio: float,
+    button: str = "left",
+    double: bool = False,
+    monitor_idx: int = 1,
+) -> dict[str, Any]:
     if platform.system() != "Windows":
         raise RuntimeError("Remote click hanya didukung di Windows.")
     xr = max(0.0, min(1.0, float(x_ratio)))
     yr = max(0.0, min(1.0, float(y_ratio)))
     with mss.mss() as sct:
-        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        mon = _pick_monitor(sct, monitor_idx)
         abs_x = int(mon["left"] + xr * mon["width"])
         abs_y = int(mon["top"] + yr * mon["height"])
 
@@ -477,9 +492,13 @@ def _wake_gatot_desktop() -> dict[str, Any]:
     return {"ok": True, "status": "launched", "gatot_ui_open": True}
 
 
-def _capture_screen_jpeg(max_width: int = 1280, quality: int = 72) -> dict[str, Any]:
+def _capture_screen_jpeg(
+    max_width: int = 1280,
+    quality: int = 72,
+    monitor_idx: int = 1,
+) -> dict[str, Any]:
     with mss.mss() as sct:
-        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        monitor = _pick_monitor(sct, monitor_idx)
         raw = sct.grab(monitor)
         img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
@@ -505,6 +524,7 @@ def _record_screen_clip(
     fps: int = 4,
     max_width: int = 854,
     quality: int = 60,
+    monitor_idx: int = 1,
 ) -> dict[str, Any]:
     duration_sec = max(3, min(int(duration_sec), 20))
     fps = max(2, min(int(fps), 6))
@@ -514,7 +534,7 @@ def _record_screen_clip(
     width, height = 0, 0
 
     with mss.mss() as sct:
-        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        monitor = _pick_monitor(sct, monitor_idx)
         start_t = time.monotonic()
         for idx in range(total_frames):
             raw = sct.grab(monitor)

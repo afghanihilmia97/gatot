@@ -18,13 +18,19 @@ export async function GET(req: Request) {
     if (isFleetConfigured()) {
       const { searchParams } = new URL(req.url);
       const deviceId = await resolveDeviceId(searchParams.get("deviceId"));
+      const monitorIdx = Number(searchParams.get("monitor") ?? "1");
       if (!deviceId) {
         return NextResponse.json(
           { ok: false, error: "Tidak ada laptop yang online." },
           { status: 503 }
         );
       }
-      const shot = await dispatchFleetCommand(deviceId, "screen", {}, 20_000);
+      const shot = await dispatchFleetCommand(
+        deviceId,
+        "screen",
+        { monitor_idx: Number.isFinite(monitorIdx) ? monitorIdx : 1 },
+        20_000
+      );
       return NextResponse.json(shot);
     }
 

@@ -14,6 +14,7 @@ import {
   type SystemInfo,
 } from "./FleetPanels";
 import { ToolsPanel } from "./ToolsPanel";
+import { CommandPalette, type PaletteAction } from "./CommandPalette";
 
 type TargetMode = "auto" | "pc" | "cloud";
 type RailTab = "monitor" | "tools" | "processes" | "files" | "fleet";
@@ -43,6 +44,7 @@ interface StatusPayload {
   pcName: string | null;
   os: string | null;
   gatotUiOpen?: boolean;
+  paused?: boolean;
   metrics: Metrics | null;
   battery?: BatteryInfo | null;
   systemInfo?: SystemInfo | null;
@@ -166,10 +168,15 @@ export default function GatotConsole() {
   const [screenLoading, setScreenLoading] = useState(false);
   const [screenRecording, setScreenRecording] = useState(false);
   const [recordDuration, setRecordDuration] = useState<number>(10);
+  const [monitorIdx, setMonitorIdx] = useState<number>(1);
   const [liveScreen, setLiveScreen] = useState(false);
   const [remoteClickEnabled, setRemoteClickEnabled] = useState(false);
   const [clickNotice, setClickNotice] = useState("");
   const [screenError, setScreenError] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [metricHistory, setMetricHistory] = useState<
+    Array<{ cpu: number; mem: number }>
+  >([]);
 
   const [camera, setCamera] = useState<ScreenShot | null>(null);
   const [cameraLoading, setCameraLoading] = useState(false);
@@ -202,6 +209,11 @@ export default function GatotConsole() {
       }
       const data: StatusPayload = await res.json();
       setStatus(data);
+      if (data.online && data.metrics) {
+        setMetricHistory((prev) =>
+          [...prev, { cpu: data.metrics!.cpu, mem: data.metrics!.mem }].slice(-25)
+        );
+      }
       if (!targetId && data.selectedDeviceId) {
         setSelectedDeviceId(data.selectedDeviceId);
       }
@@ -290,6 +302,17 @@ export default function GatotConsole() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
 
   useEffect(() => {
     if (!modalMedia) return;
@@ -557,7 +580,12 @@ export default function GatotConsole() {
         body: JSON.stringify({
           deviceId: selectedDeviceId || undefined,
           kind: "remote_click",
-          payload: { x_ratio: xRatio, y_ratio: yRatio, button: "left" },
+          payload: {
+            x_ratio: xRatio,
+            y_ratio: yRatio,
+            button: "left",
+            monitor_idx: monitorIdx,
+          },
         }),
       });
       if (res.status === 401) {
@@ -638,6 +666,7 @@ export default function GatotConsole() {
         body: JSON.stringify({
           deviceId: selectedDeviceId || undefined,
           duration: recordDuration,
+          monitor_idx: monitorIdx,
         }),
       });
       if (res.status === 401) {
@@ -661,10 +690,12 @@ export default function GatotConsole() {
     setScreenLoading(true);
     setScreenError("");
     try {
-      const qs = selectedDeviceId
-        ? `?deviceId=${encodeURIComponent(selectedDeviceId)}`
-        : "";
-      const res = await fetch(`/api/screen${qs}`, { cache: "no-store" });
+      const params = new URLSearchParams();
+      if (selectedDeviceId) params.set("deviceId", selectedDeviceId);
+      params.set("monitor", String(monitorIdx));
+      const res = await fetch(`/api/screen?${params.toString()}`, {
+        cache: "no-store",
+      });
       if (res.status === 401) {
         setAuthenticated(false);
         return;
@@ -738,6 +769,128 @@ export default function GatotConsole() {
 
   const metrics = status?.metrics;
   const pcOnline = Boolean(status?.online);
+  const monitorCount = Math.max(1, status?.systemInfo?.monitor_count ?? 1);
+
+  const paletteActions: PaletteAction[] = [
+    {
+      id: "screen",
+      label: "Ambil Screenshot Layar PC",
+      category: "Monitor",
+      keywords: "layar screenshot foto monitor",
+      disabled: !pcOnline,
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("monitor");
+        captureScreen();
+      },
+    },
+    {
+      id: "record",
+      label: `Rekam Layar PC (${recordDuration} detik)`,
+      category: "Monitor",
+      keywords: "rekam video aktivitas layar",
+      disabled: !pcOnline,
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("monitor");
+        recordScreen();
+      },
+    },
+    {
+      id: "vision",
+      label: "Tanya AI Analisis Layar Ini",
+      category: "AI Vision",
+      keywords: "ai vision baca layar error",
+      disabled: !pcOnline && !screen,
+      run: () => analyzeScreenWithAi(),
+    },
+    {
+      id: "camera",
+      label: "Buka Kamera Laptop",
+      category: "Monitor",
+      keywords: "kamera webcam foto",
+      disabled: !pcOnline,
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("monitor");
+        captureCamera();
+      },
+    },
+    {
+      id: "location",
+      label: "Deteksi Lokasi Laptop",
+      category: "Monitor",
+      keywords: "lokasi gps maps peta wifi",
+      disabled: !pcOnline,
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("monitor");
+        detectLocation();
+      },
+    },
+    {
+      id: "wake",
+      label: "Buka Gatot Desktop di PC",
+      category: "Monitor",
+      keywords: "buka gatot wake desktop",
+      disabled: !pcOnline,
+      run: () => wakeGatot(),
+    },
+    {
+      id: "tab-tools",
+      label: "Buka Tab Tools (Keyboard, Media, Fokus, Shell)",
+      category: "Navigasi",
+      keywords: "tools keyboard media fokus cleanup powershell makro",
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("tools");
+      },
+    },
+    {
+      id: "tab-proc",
+      label: "Buka Tab Proses & Aktivitas Aplikasi",
+      category: "Navigasi",
+      keywords: "proses ram kill aktivitas",
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("processes");
+      },
+    },
+    {
+      id: "tab-file",
+      label: "Buka Tab File Manager, Clipboard & Backup",
+      category: "Navigasi",
+      keywords: "file folder clipboard backup zip cari",
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("files");
+      },
+    },
+    {
+      id: "tab-fleet",
+      label: "Buka Tab Fleet, Jadwal, Broadcast & OTA Update",
+      category: "Navigasi",
+      keywords: "fleet jadwal broadcast wol update alert telegram",
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("fleet");
+      },
+    },
+  ];
+
+  function buildSparklinePoints(values: number[]): string {
+    if (values.length < 2) return "";
+    const w = 260;
+    const h = 48;
+    return values
+      .map((v, i) => {
+        const x = (i / (values.length - 1)) * w;
+        const clamped = Math.max(0, Math.min(100, v));
+        const y = h - (clamped / 100) * (h - 6) - 3;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  }
 
   return (
     <div className="app-shell">
@@ -797,6 +950,13 @@ export default function GatotConsole() {
                   : "PC Offline (Cloud Siaga)"}
               </span>
             </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPaletteOpen(true)}
+            >
+              Cari Aksi (Ctrl+K)
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -1159,6 +1319,11 @@ export default function GatotConsole() {
                   : "Buka Gatot di PC"}
               </button>
             </div>
+            {status?.paused && (
+              <div className="error-banner" role="status">
+                Mode Privasi aktif di System Tray laptop: perintah remote sedang dijeda sementara.
+              </div>
+            )}
             {wakeNotice && (
               <div className="info-banner" role="status">
                 {wakeNotice}
@@ -1196,6 +1361,39 @@ export default function GatotConsole() {
                 </span>
               </div>
             </div>
+            {metricHistory.length >= 2 && (
+              <div className="metric-box">
+                <div className="side-header">
+                  <span className="metric-label">
+                    Tren CPU (Cyan) &amp; RAM (Amber) sesi ini
+                  </span>
+                  <span className="metric-label mono">
+                    {metricHistory.length} titik
+                  </span>
+                </div>
+                <svg
+                  viewBox="0 0 260 48"
+                  width="260"
+                  height="48"
+                  style={{ width: "100%", height: "48px" }}
+                  role="img"
+                  aria-label="Grafik tren penggunaan CPU dan RAM sesi ini"
+                >
+                  <polyline
+                    fill="none"
+                    stroke="#22c1dc"
+                    strokeWidth="2"
+                    points={buildSparklinePoints(metricHistory.map((m) => m.cpu))}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#f2a65a"
+                    strokeWidth="2"
+                    points={buildSparklinePoints(metricHistory.map((m) => m.mem))}
+                  />
+                </svg>
+              </div>
+            )}
             {status?.systemInfo && (
               <div className="loc-details">
                 <div>
@@ -1294,6 +1492,23 @@ export default function GatotConsole() {
               >
                 {screenLoading ? "Mengambil..." : "Ambil Layar"}
               </button>
+              <label htmlFor="monitor-select" hidden>
+                Pilih monitor PC
+              </label>
+              <select
+                id="monitor-select"
+                className="device-select"
+                value={monitorIdx}
+                onChange={(e) => setMonitorIdx(Number(e.target.value))}
+                disabled={!pcOnline}
+              >
+                {Array.from({ length: monitorCount }, (_, idx) => (
+                  <option key={idx + 1} value={idx + 1}>
+                    Monitor {idx + 1}
+                  </option>
+                ))}
+                {monitorCount > 1 && <option value={0}>Semua Monitor</option>}
+              </select>
               <button
                 type="button"
                 className="btn-secondary"
@@ -1561,6 +1776,12 @@ export default function GatotConsole() {
           )}
         </aside>
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={paletteActions}
+      />
 
       {modalMedia && (
         <div
