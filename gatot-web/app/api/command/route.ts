@@ -7,6 +7,7 @@ import {
   getBridgeConfig,
 } from "@/lib/bridge";
 import {
+  appendChatMessage,
   dispatchFleetCommand,
   isFleetConfigured,
   listFleetDevices,
@@ -43,11 +44,24 @@ export async function POST(req: Request) {
     );
   }
 
+  await appendChatMessage({
+    device_id: requestedDeviceId || null,
+    role: "user",
+    content: text,
+  });
+
   const cfg = getBridgeConfig();
 
   if (target === "cloud") {
     try {
       const cloud = await callGeminiCloudFallback(text, history);
+      await appendChatMessage({
+        device_id: requestedDeviceId || null,
+        role: "assistant",
+        content: cloud.reply,
+        source: "vercel-cloud",
+        model: cloud.model,
+      });
       return NextResponse.json({
         ok: true,
         reply: cloud.reply,
@@ -96,15 +110,27 @@ export async function POST(req: Request) {
         targetDevice.id,
         "command",
         { text, history },
-        45_000
+        45_000,
+        targetDevice.display_name || targetDevice.name
       );
+      const replyText = String(result.reply ?? "Perintah selesai dijalankan.");
+      const replyModel = String(result.model ?? cfg.geminiModel);
+      const replyTools = Array.isArray(result.tools_used) ? result.tools_used : [];
+      await appendChatMessage({
+        device_id: targetDevice.id,
+        role: "assistant",
+        content: replyText,
+        source: "pc-bridge",
+        model: replyModel,
+        tools_used: replyTools,
+      });
       return NextResponse.json({
         ok: true,
-        reply: String(result.reply ?? "Perintah selesai dijalankan."),
+        reply: replyText,
         source: "pc-bridge",
         pcName: String(result.pc_name ?? targetDevice.name),
-        model: String(result.model ?? cfg.geminiModel),
-        toolsUsed: Array.isArray(result.tools_used) ? result.tools_used : [],
+        model: replyModel,
+        toolsUsed: replyTools,
         timestamp: String(result.timestamp ?? new Date().toISOString()),
       });
     } catch (err) {

@@ -35,6 +35,7 @@ export async function POST(req: Request) {
       model: String(body?.model ?? "gemini-4-carbon").trim(),
       metrics: body?.metrics ?? { cpu: 0, mem: 0, net: 0, gpu: -1, tmp: -1 },
       battery: body?.battery ?? null,
+      system_info: body?.system_info ?? null,
       processes: Array.isArray(body?.processes) ? body.processes.slice(0, 12) : [],
       activity: Array.isArray(body?.activity) ? body.activity.slice(0, 15) : [],
       logs: Array.isArray(body?.logs) ? body.logs.slice(-25) : [],

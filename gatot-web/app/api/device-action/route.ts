@@ -10,13 +10,22 @@ import {
 const ALLOWED_KINDS = new Set<FleetCommandKind>([
   "kill_process",
   "remote_click",
+  "remote_keys",
   "power_action",
   "notify_popup",
   "fs_list",
   "fs_download",
   "fs_upload",
+  "fs_search",
+  "fs_backup_zip",
   "clipboard_get",
   "clipboard_set",
+  "run_shell",
+  "media_control",
+  "smart_cleanup",
+  "wol_wake",
+  "open_url",
+  "focus_mode",
 ]);
 
 export async function POST(req: Request) {

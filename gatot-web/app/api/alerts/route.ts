@@ -38,7 +38,10 @@ export async function POST(req: Request) {
       telegram_chat_id: String(body?.telegram_chat_id ?? "").trim(),
       webhook_url: String(body?.webhook_url ?? "").trim(),
       ram_threshold: Math.max(50, Math.min(99, Number(body?.ram_threshold ?? 90) || 90)),
+      disk_threshold: Math.max(50, Math.min(99, Number(body?.disk_threshold ?? 90) || 90)),
+      safe_wifi_ssid: String(body?.safe_wifi_ssid ?? "").trim(),
       alert_on_online: Boolean(body?.alert_on_online ?? true),
+      alert_on_battery_full: Boolean(body?.alert_on_battery_full ?? true),
     };
     await saveAlertSettings(patch);
 

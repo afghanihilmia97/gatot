@@ -11,10 +11,12 @@ import {
   type ProcessItem,
   ProcessesAndActivityTab,
   QuickControlsCard,
+  type SystemInfo,
 } from "./FleetPanels";
+import { ToolsPanel } from "./ToolsPanel";
 
 type TargetMode = "auto" | "pc" | "cloud";
-type RailTab = "monitor" | "processes" | "files" | "fleet";
+type RailTab = "monitor" | "tools" | "processes" | "files" | "fleet";
 
 interface Metrics {
   cpu: number;
@@ -43,6 +45,7 @@ interface StatusPayload {
   gatotUiOpen?: boolean;
   metrics: Metrics | null;
   battery?: BatteryInfo | null;
+  systemInfo?: SystemInfo | null;
   processes?: ProcessItem[];
   activity?: ActivityItem[];
   logs: LogEntry[];
@@ -252,6 +255,34 @@ export default function GatotConsole() {
   useEffect(() => {
     if (!authenticated) return;
     fetchStatus();
+    fetch("/api/chat", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.messages) && d.messages.length > 0) {
+          setMessages(
+            d.messages.map(
+              (m: {
+                id: string;
+                role: "user" | "assistant";
+                content: string;
+                source?: "pc-bridge" | "vercel-cloud";
+                model?: string;
+                tools_used?: ToolUsage[];
+                created_at: string;
+              }) => ({
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                source: m.source || undefined,
+                model: m.model || undefined,
+                toolsUsed: Array.isArray(m.tools_used) ? m.tools_used : [],
+                timestamp: m.created_at,
+              })
+            )
+          );
+        }
+      })
+      .catch(() => {});
     const timer = setInterval(fetchStatus, 10000);
     return () => clearInterval(timer);
   }, [authenticated, fetchStatus]);
@@ -853,6 +884,18 @@ export default function GatotConsole() {
               >
                 {voiceReply ? "Suara Balasan: Aktif" : "Suara Balasan"}
               </button>
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  className="mode-btn"
+                  onClick={async () => {
+                    await fetch("/api/chat", { method: "DELETE" }).catch(() => {});
+                    setMessages([]);
+                  }}
+                >
+                  Hapus Chat
+                </button>
+              )}
             </div>
             <div className="brand-sub mono">
               Model: {status?.model || "gemini-4-carbon"}
@@ -1009,6 +1052,15 @@ export default function GatotConsole() {
               type="button"
               role="tab"
               className="rail-tab"
+              aria-selected={railTab === "tools"}
+              onClick={() => setRailTab("tools")}
+            >
+              Tools
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="rail-tab"
               aria-selected={railTab === "processes"}
               onClick={() => setRailTab("processes")}
             >
@@ -1033,6 +1085,18 @@ export default function GatotConsole() {
               Fleet
             </button>
           </div>
+
+          {railTab === "tools" && (
+            <ToolsPanel
+              deviceId={selectedDeviceId}
+              pcOnline={pcOnline}
+              onRunChatCommand={(cmd) => {
+                setMobileTab("chat");
+                sendCommand(cmd);
+              }}
+              onUnauthorized={() => setAuthenticated(false)}
+            />
+          )}
 
           {railTab === "processes" && (
             <ProcessesAndActivityTab
@@ -1132,6 +1196,37 @@ export default function GatotConsole() {
                 </span>
               </div>
             </div>
+            {status?.systemInfo && (
+              <div className="loc-details">
+                <div>
+                  <strong>Hardware:</strong> {status.systemInfo.ram_total_gb ?? "--"} GB RAM
+                  {status.systemInfo.monitor_count
+                    ? ` | ${status.systemInfo.monitor_count} monitor`
+                    : ""}
+                  {status.systemInfo.uptime_hours !== undefined
+                    ? ` | Uptime ${status.systemInfo.uptime_hours} jam`
+                    : ""}
+                </div>
+                <div className="mono">
+                  <strong>Jaringan:</strong> IP {status.systemInfo.local_ip || "--"} | MAC{" "}
+                  {status.systemInfo.mac_address || "--"}
+                  {status.systemInfo.wifi_ssid ? ` | Wi-Fi ${status.systemInfo.wifi_ssid}` : ""}
+                </div>
+                {status.systemInfo.focus_active && (
+                  <div className="info-banner" role="status">
+                    Mode Fokus sedang aktif (sisa {status.systemInfo.focus_remaining_min} menit).
+                  </div>
+                )}
+                {status.systemInfo.disks && status.systemInfo.disks.length > 0 && (
+                  <div className="mono">
+                    <strong>Disk:</strong>{" "}
+                    {status.systemInfo.disks
+                      .map((d) => `${d.mount} ${d.used_pct}% (sisa ${d.free_gb}/${d.total_gb} GB)`)
+                      .join(" | ")}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           <QuickControlsCard

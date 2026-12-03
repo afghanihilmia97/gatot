@@ -31,6 +31,26 @@ export interface AuditLogEntry {
   created_at: string;
 }
 
+export interface DiskInfo {
+  mount: string;
+  total_gb: number;
+  free_gb: number;
+  used_pct: number;
+}
+
+export interface SystemInfo {
+  cpu_name?: string;
+  ram_total_gb?: number;
+  uptime_hours?: number;
+  local_ip?: string;
+  mac_address?: string;
+  wifi_ssid?: string;
+  monitor_count?: number;
+  disks?: DiskInfo[];
+  focus_active?: boolean;
+  focus_remaining_min?: number;
+}
+
 export interface FleetDeviceItem {
   id: string;
   name: string;
@@ -43,6 +63,7 @@ export interface FleetDeviceItem {
   gatotUiOpen: boolean;
   metrics?: { cpu: number; mem: number } | null;
   battery?: BatteryInfo | null;
+  systemInfo?: SystemInfo | null;
   lastSeenAt: string;
 }
 
@@ -380,6 +401,12 @@ export function FileManagerTab({
   const [entries, setEntries] = useState<FsEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<
+    Array<{ root: string; name: string; path: string; size: number }>
+  >([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -417,7 +444,7 @@ export function FileManagerTab({
     }
   }
 
-  async function downloadFile(entry: FsEntry) {
+  async function downloadFile(entry: { name: string; path: string }, overrideRoot?: string) {
     setError("");
     setNotice(`Mengunduh ${entry.name}...`);
     try {
@@ -427,7 +454,7 @@ export function FileManagerTab({
         body: JSON.stringify({
           deviceId: deviceId || undefined,
           kind: "fs_download",
-          payload: { root, subpath: entry.path },
+          payload: { root: overrideRoot || root, subpath: entry.path },
         }),
       });
       if (res.status === 401) {
@@ -448,6 +475,80 @@ export function FileManagerTab({
     } catch {
       setNotice("");
       setError("Gagal mengunduh file.");
+    }
+  }
+
+  async function searchFiles(e: React.FormEvent) {
+    e.preventDefault();
+    if (!searchQuery.trim() || !pcOnline) return;
+    setSearching(true);
+    setError("");
+    setSearchResults([]);
+    try {
+      const res = await fetch("/api/device-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: deviceId || undefined,
+          kind: "fs_search",
+          payload: { query: searchQuery.trim() },
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Pencarian gagal.");
+        return;
+      }
+      setSearchResults(Array.isArray(data.matches) ? data.matches : []);
+      if (!data.matches || data.matches.length === 0) {
+        setNotice(`Tidak ditemukan file cocok dengan "${searchQuery.trim()}".`);
+      }
+    } catch {
+      setError("Gagal mencari file.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function backupCurrentFolder() {
+    if (!pcOnline) return;
+    setBackingUp(true);
+    setError("");
+    setNotice("Mengompres folder ke ZIP...");
+    try {
+      const res = await fetch("/api/device-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: deviceId || undefined,
+          kind: "fs_backup_zip",
+          payload: { root, subpath },
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice("");
+        setError(data.error || "Backup folder gagal.");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = `data:application/zip;base64,${data.content_base64}`;
+      link.download = data.name || "gatot-backup.zip";
+      link.click();
+      setNotice(`Backup selesai (${data.file_count} file, ${formatBytes(data.size)}).`);
+    } catch {
+      setNotice("");
+      setError("Gagal membuat backup ZIP.");
+    } finally {
+      setBackingUp(false);
     }
   }
 
@@ -671,7 +772,58 @@ export function FileManagerTab({
           disabled={!pcOnline || uploading}
           onChange={handleUpload}
         />
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={!pcOnline || backingUp}
+          onClick={backupCurrentFolder}
+        >
+          {backingUp ? "Membackup..." : "Backup Folder (.zip)"}
+        </button>
       </div>
+
+      <form className="inline-row" onSubmit={searchFiles}>
+        <input
+          type="text"
+          className="composer-input"
+          placeholder="Cari nama file di Desktop/Documents/Downloads..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          disabled={!pcOnline || searching}
+        />
+        <button
+          type="submit"
+          className="btn-secondary"
+          disabled={!pcOnline || searching || searchQuery.trim().length < 2}
+        >
+          {searching ? "Mencari..." : "Cari File"}
+        </button>
+      </form>
+
+      {searchResults.length > 0 && (
+        <div className="list-stack">
+          <div className="brand-sub mono">
+            Hasil pencarian ({searchResults.length}):
+          </div>
+          {searchResults.map((m, idx) => (
+            <div key={`${m.root}-${m.path}-${idx}`} className="list-item">
+              <div className="list-main">
+                <span className="list-title">{m.name}</span>
+                <span className="list-sub mono">
+                  {m.root}/{m.path} ({formatBytes(m.size)})
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => downloadFile(m, m.root)}
+              >
+                Unduh
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {notice && (
         <div className="info-banner" role="status">
@@ -770,9 +922,14 @@ export function FleetAndAlertsTab({
   const [chatId, setChatId] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [ramThreshold, setRamThreshold] = useState(90);
+  const [diskThreshold, setDiskThreshold] = useState(90);
+  const [safeWifi, setSafeWifi] = useState("");
   const [alertOnOnline, setAlertOnOnline] = useState(true);
+  const [alertOnBatteryFull, setAlertOnBatteryFull] = useState(true);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertMsg, setAlertMsg] = useState("");
+  const [wolMac, setWolMac] = useState("");
+  const [wolMsg, setWolMsg] = useState("");
 
   async function loadSchedules() {
     const res = await fetch("/api/schedules", { cache: "no-store" });
@@ -791,7 +948,10 @@ export function FleetAndAlertsTab({
         setChatId(d.settings.telegram_chat_id || "");
         setWebhookUrl(d.settings.webhook_url || "");
         setRamThreshold(Number(d.settings.ram_threshold ?? 90));
+        setDiskThreshold(Number(d.settings.disk_threshold ?? 90));
+        setSafeWifi(d.settings.safe_wifi_ssid || "");
         setAlertOnOnline(Boolean(d.settings.alert_on_online));
+        setAlertOnBatteryFull(Boolean(d.settings.alert_on_battery_full ?? true));
       })
       .catch(() => {});
     fetch("/api/agent/version", { cache: "no-store" })
@@ -905,7 +1065,10 @@ export function FleetAndAlertsTab({
           telegram_chat_id: chatId,
           webhook_url: webhookUrl,
           ram_threshold: ramThreshold,
+          disk_threshold: diskThreshold,
+          safe_wifi_ssid: safeWifi,
           alert_on_online: alertOnOnline,
+          alert_on_battery_full: alertOnBatteryFull,
           sendTest,
         }),
       });
@@ -1089,6 +1252,41 @@ export function FleetAndAlertsTab({
             {broadcastMsg}
           </div>
         )}
+        <form
+          className="inline-row"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!wolMac.trim()) return;
+            setWolMsg("Mengirim Magic Packet Wake-on-LAN...");
+            const res = await fetch("/api/device-action", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                deviceId: selectedDeviceId || undefined,
+                kind: "wol_wake",
+                payload: { mac: wolMac.trim() },
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            setWolMsg(data.message || data.error || "Selesai.");
+          }}
+        >
+          <input
+            type="text"
+            className="composer-input mono"
+            placeholder="Wake-on-LAN MAC (mis. AA:BB:CC:DD:EE:FF)"
+            value={wolMac}
+            onChange={(e) => setWolMac(e.target.value)}
+          />
+          <button type="submit" className="btn-secondary" disabled={!wolMac.trim()}>
+            Bangunkan (WoL)
+          </button>
+        </form>
+        {wolMsg && (
+          <div className="info-banner" role="status">
+            {wolMsg}
+          </div>
+        )}
       </section>
 
       <section className="side-card">
@@ -1226,6 +1424,19 @@ export function FleetAndAlertsTab({
             onChange={(e) => setWebhookUrl(e.target.value)}
           />
         </div>
+        <div className="field-group">
+          <label htmlFor="safe-wifi" className="field-label">
+            Geofence Wi-Fi Zona Aman (Opsional, contoh: WiFi_Kantor)
+          </label>
+          <input
+            id="safe-wifi"
+            type="text"
+            className="text-input"
+            placeholder="Kosongkan jika tidak perlu alert ganti Wi-Fi"
+            value={safeWifi}
+            onChange={(e) => setSafeWifi(e.target.value)}
+          />
+        </div>
         <div className="inline-row">
           <label htmlFor="ram-limit" className="field-label">
             Alert RAM &gt;= (%)
@@ -1239,6 +1450,20 @@ export function FleetAndAlertsTab({
             value={ramThreshold}
             onChange={(e) => setRamThreshold(Number(e.target.value))}
           />
+          <label htmlFor="disk-limit" className="field-label">
+            Alert Disk &gt;= (%)
+          </label>
+          <input
+            id="disk-limit"
+            type="number"
+            min={50}
+            max={99}
+            className="device-select"
+            value={diskThreshold}
+            onChange={(e) => setDiskThreshold(Number(e.target.value))}
+          />
+        </div>
+        <div className="inline-row">
           <label className="checkbox-row">
             <input
               type="checkbox"
@@ -1246,6 +1471,14 @@ export function FleetAndAlertsTab({
               onChange={(e) => setAlertOnOnline(e.target.checked)}
             />
             <span>Kabari saat laptop online</span>
+          </label>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={alertOnBatteryFull}
+              onChange={(e) => setAlertOnBatteryFull(e.target.checked)}
+            />
+            <span>Alert baterai penuh (&gt;=95%)</span>
           </label>
         </div>
         {alertMsg && (

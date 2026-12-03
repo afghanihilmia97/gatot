@@ -21,6 +21,26 @@ export interface ActivityItem {
   last_title: string;
 }
 
+export interface DiskInfo {
+  mount: string;
+  total_gb: number;
+  free_gb: number;
+  used_pct: number;
+}
+
+export interface SystemInfo {
+  cpu_name?: string;
+  ram_total_gb?: number;
+  uptime_hours?: number;
+  local_ip?: string;
+  mac_address?: string;
+  wifi_ssid?: string;
+  monitor_count?: number;
+  disks?: DiskInfo[];
+  focus_active?: boolean;
+  focus_remaining_min?: number;
+}
+
 export interface FleetDevice {
   id: string;
   device_key: string;
@@ -33,6 +53,7 @@ export interface FleetDevice {
   model: string;
   metrics: BridgeMetrics | null;
   battery: BatteryInfo | null;
+  system_info: SystemInfo | null;
   processes: ProcessItem[];
   activity: ActivityItem[];
   logs: BridgeLogEntry[];
@@ -54,7 +75,10 @@ export interface AlertSettings {
   telegram_chat_id: string;
   webhook_url: string;
   ram_threshold: number;
+  disk_threshold?: number;
+  safe_wifi_ssid?: string;
   alert_on_online: boolean;
+  alert_on_battery_full?: boolean;
   last_alert_at: string | null;
 }
 
@@ -72,8 +96,36 @@ export type FleetCommandKind =
   | "fs_list"
   | "fs_download"
   | "fs_upload"
+  | "fs_search"
+  | "fs_backup_zip"
   | "clipboard_get"
-  | "clipboard_set";
+  | "clipboard_set"
+  | "remote_keys"
+  | "run_shell"
+  | "media_control"
+  | "smart_cleanup"
+  | "wol_wake"
+  | "open_url"
+  | "focus_mode";
+
+export interface MacroItem {
+  id: string;
+  name: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ChatRecord {
+  id: string;
+  device_id: string | null;
+  role: "user" | "assistant";
+  content: string;
+  source: string | null;
+  model: string | null;
+  tools_used: Array<{ name: string; args: Record<string, unknown>; result: string }>;
+  created_at: string;
+}
 
 export interface ScheduleItem {
   id: string;
@@ -300,6 +352,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
   model: string;
   metrics: BridgeMetrics;
   battery?: BatteryInfo | null;
+  system_info?: SystemInfo | null;
   processes?: ProcessItem[];
   activity?: ActivityItem[];
   logs: BridgeLogEntry[];
@@ -336,6 +389,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
       model: payload.model,
       metrics: payload.metrics,
       battery: payload.battery ?? {},
+      system_info: payload.system_info ?? {},
       processes: payload.processes ?? [],
       activity: payload.activity ?? [],
       logs: payload.logs,
@@ -360,10 +414,37 @@ export async function upsertDeviceAndClaimCommands(payload: {
       Date.now() - Date.parse(settings.last_alert_at) >= ALERT_COOLDOWN_MS;
     if (hasChannel && cooldownReady) {
       const label = existing?.display_name || payload.name;
+      const safeWifi = (settings.safe_wifi_ssid || "").trim();
+      const curWifi = (payload.system_info?.wifi_ssid || "").trim();
+      const diskLimit = settings.disk_threshold || 90;
+      const lowDisk = (payload.system_info?.disks || []).find(
+        (d) => d.used_pct >= diskLimit
+      );
+
       if (wasLongOffline && settings.alert_on_online) {
         await sendExternalAlert(
           settings,
-          `[Gatot Fleet] Laptop ${label} baru saja ONLINE.`
+          `[Gatot Fleet] Laptop ${label} baru saja ONLINE (Wi-Fi: ${curWifi || "-"}).`
+        );
+      } else if (safeWifi && curWifi && curWifi.toLowerCase() !== safeWifi.toLowerCase()) {
+        await sendExternalAlert(
+          settings,
+          `[Gatot Geofence] ${label} tersambung ke Wi-Fi di luar zona aman: "${curWifi}" (zona aman: "${safeWifi}").`
+        );
+      } else if (
+        settings.alert_on_battery_full &&
+        payload.battery?.present &&
+        payload.battery?.plugged &&
+        (payload.battery?.percent ?? 0) >= 95
+      ) {
+        await sendExternalAlert(
+          settings,
+          `[Gatot Baterai] Baterai ${label} sudah penuh (${payload.battery.percent}%). Charger boleh dicabut.`
+        );
+      } else if (lowDisk) {
+        await sendExternalAlert(
+          settings,
+          `[Gatot Disk] Penyimpanan ${label} drive ${lowDisk.mount} hampir penuh (${lowDisk.used_pct}%, sisa ${lowDisk.free_gb} GB).`
         );
       } else if (
         payload.metrics &&
@@ -548,6 +629,81 @@ export async function createSchedule(input: {
 
 export async function deleteSchedule(scheduleId: string) {
   await sbFetch(`gatot_schedules?id=eq.${encodeURIComponent(scheduleId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listChatMessages(limit = 40): Promise<ChatRecord[]> {
+  try {
+    const rows = (await sbFetch(
+      `gatot_chat_messages?select=*&order=created_at.desc&limit=${limit}`
+    )) as ChatRecord[];
+    return Array.isArray(rows) ? [...rows].reverse() : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function appendChatMessage(input: {
+  device_id?: string | null;
+  role: "user" | "assistant";
+  content: string;
+  source?: string | null;
+  model?: string | null;
+  tools_used?: unknown[];
+}) {
+  if (!isFleetConfigured()) return;
+  try {
+    await sbFetch("gatot_chat_messages", {
+      method: "POST",
+      body: {
+        device_id: input.device_id || null,
+        role: input.role,
+        content: input.content.slice(0, 8000),
+        source: input.source || null,
+        model: input.model || null,
+        tools_used: Array.isArray(input.tools_used) ? input.tools_used : [],
+      },
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function clearChatMessages() {
+  await sbFetch("gatot_chat_messages?id=not.is.null", { method: "DELETE" });
+}
+
+export async function listMacros(): Promise<MacroItem[]> {
+  try {
+    const rows = (await sbFetch(
+      "gatot_macros?select=*&order=created_at.asc"
+    )) as MacroItem[];
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function createMacro(input: {
+  name: string;
+  kind: string;
+  payload: Record<string, unknown>;
+}) {
+  const rows = (await sbFetch("gatot_macros", {
+    method: "POST",
+    prefer: "return=representation",
+    body: {
+      name: input.name.slice(0, 60),
+      kind: input.kind,
+      payload: input.payload,
+    },
+  })) as MacroItem[];
+  return rows?.[0];
+}
+
+export async function deleteMacro(id: string) {
+  await sbFetch(`gatot_macros?id=eq.${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

@@ -18,6 +18,7 @@ from typing import Any
 
 import psutil
 import gatot_bridge as bridge
+import gatot_v4_tools as v4
 
 
 class _ActivityTracker:
@@ -80,7 +81,7 @@ class _ActivityTracker:
 
 
 APP_RUN_NAME = "GatotRemoteAgent"
-AGENT_VERSION = "2.1.0"
+AGENT_VERSION = "3.0.0"
 POLL_INTERVAL_SECONDS = 2.5
 
 
@@ -278,6 +279,33 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
         return bridge._clipboard_get()
     if kind == "clipboard_set":
         return bridge._clipboard_set(str(payload.get("text", "")))
+    if kind == "remote_keys":
+        return v4.remote_keys(
+            str(payload.get("text", "")),
+            str(payload.get("hotkey", "")),
+        )
+    if kind == "media_control":
+        return v4.media_control(str(payload.get("action", "")))
+    if kind == "run_shell":
+        return v4.run_shell_command(str(payload.get("command", "")))
+    if kind == "fs_search":
+        return v4.fs_search(str(payload.get("query", "")))
+    if kind == "fs_backup_zip":
+        return v4.fs_backup_zip(
+            str(payload.get("root", "documents")),
+            str(payload.get("subpath", "")),
+        )
+    if kind == "smart_cleanup":
+        return v4.smart_cleanup()
+    if kind == "wol_wake":
+        return v4.send_wol(str(payload.get("mac", "")))
+    if kind == "open_url":
+        return v4.open_url(str(payload.get("url", "")))
+    if kind == "focus_mode":
+        return v4.start_focus_mode(
+            int(payload.get("minutes", 25)),
+            payload.get("blocked_apps") if isinstance(payload.get("blocked_apps"), list) else [],
+        )
     if kind == "command":
         text = str(payload.get("text", "")).strip()
         history = payload.get("history") if isinstance(payload.get("history"), list) else []
@@ -310,6 +338,7 @@ def main() -> int:
     active_lock = threading.Lock()
     tick_count = 0
     cached_processes: list[dict[str, Any]] = []
+    cached_sysinfo: dict[str, Any] = {}
 
     def _run_job_async(job: dict[str, Any]) -> None:
         cmd_id = str(job.get("id", ""))
@@ -344,6 +373,8 @@ def main() -> int:
 
             if tick_count % 3 == 0:
                 cached_processes = bridge._get_top_processes(limit=10)
+            if tick_count % 6 == 0:
+                cached_sysinfo = v4.get_system_info()
             tick_count += 1
 
             hb_payload = {
@@ -355,6 +386,7 @@ def main() -> int:
                 "model": bridge.DEFAULT_TEXT_MODEL,
                 "metrics": bridge._collect_metrics(),
                 "battery": bridge._get_battery_info(),
+                "system_info": cached_sysinfo,
                 "processes": cached_processes,
                 "activity": tracker.snapshot(),
                 "logs": recent_logs,
