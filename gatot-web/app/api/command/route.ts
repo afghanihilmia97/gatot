@@ -12,11 +12,19 @@ import {
   isFleetConfigured,
   listFleetDevices,
 } from "@/lib/fleet";
+import { consumeAiQuota } from "@/lib/saas";
 
 export async function POST(req: Request) {
   const ctx = await getSessionContext();
   if (!ctx.authenticated) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+  const quotaCheck = await consumeAiQuota(ctx.userId);
+  if (!quotaCheck.allowed) {
+    return NextResponse.json(
+      { ok: false, error: quotaCheck.error || "Kuota AI bulanan habis." },
+      { status: 429 }
+    );
   }
 
   const body = await req.json().catch(() => ({}));

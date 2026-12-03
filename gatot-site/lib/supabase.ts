@@ -40,3 +40,25 @@ export async function sbFetch<T = unknown>(
   }
   return text ? (JSON.parse(text) as T) : (null as T);
 }
+
+export async function notifyOwnerTelegram(message: string): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  try {
+    const rows = await sbFetch<
+      Array<{ telegram_bot_token?: string; telegram_chat_id?: string }>
+    >("gatot_alert_settings?id=eq.default&select=telegram_bot_token,telegram_chat_id&limit=1");
+    const token = (rows?.[0]?.telegram_bot_token ?? "").trim();
+    const chatId = (rows?.[0]?.telegram_chat_id ?? "").trim();
+    if (!token || !chatId) return;
+    await fetch(
+      `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: message.slice(0, 3500) }),
+      }
+    );
+  } catch {
+    // Non-fatal
+  }
+}

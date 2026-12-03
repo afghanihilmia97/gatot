@@ -46,6 +46,9 @@ export async function POST(req: Request) {
       watchdog_events: Array.isArray(body?.watchdog_events)
         ? body.watchdog_events.map(String).slice(0, 5)
         : [],
+      clipboard_history: Array.isArray(body?.clipboard_history)
+        ? body.clipboard_history.slice(0, 15)
+        : [],
       processes: Array.isArray(body?.processes) ? body.processes.slice(0, 12) : [],
       activity: Array.isArray(body?.activity) ? body.activity.slice(0, 15) : [],
       logs: Array.isArray(body?.logs) ? body.logs.slice(-25) : [],

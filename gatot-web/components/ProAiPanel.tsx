@@ -35,15 +35,26 @@ export function ProAiPanel({
   deviceId,
   pcOnline,
   devices,
+  clipboardHistory,
   isViewer,
   onUnauthorized,
 }: {
   deviceId: string;
   pcOnline: boolean;
   devices: FleetDeviceItem[];
+  clipboardHistory: Array<{ text: string; ts: string }>;
   isViewer: boolean;
   onUnauthorized: () => void;
 }) {
+  // 0. Anti-Theft Lost Mode
+  const [lostBusy, setLostBusy] = useState(false);
+  const [lostResult, setLostResult] = useState<{
+    message?: string;
+    photo?: { mime: string; image_base64: string; width: number; height: number } | null;
+    location?: { maps_url?: string; city?: string; wifi_ssid?: string } | null;
+  } | null>(null);
+  const [lostErr, setLostErr] = useState("");
+  const [clipMsg, setClipMsg] = useState("");
   // 1. Computer-Use Agent
   const [cuGoal, setCuGoal] = useState("");
   const [cuMaxSteps, setCuMaxSteps] = useState(3);
@@ -462,8 +473,138 @@ export function ProAiPanel({
     }
   }
 
+  async function activateLostMode() {
+    if (
+      !window.confirm(
+        "AKTIFKAN LOST MODE (ANTI-MALING)? Laptop akan dikunci, alarm dibunyikan, foto kamera & lokasi langsung dikirim ke Telegram."
+      )
+    ) {
+      return;
+    }
+    setLostBusy(true);
+    setLostErr("");
+    setLostResult(null);
+    try {
+      const res = await fetch("/api/device-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: deviceId || undefined,
+          kind: "lost_mode",
+          payload: { play_alarm: true },
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setLostErr(data.error || "Lost Mode gagal dijalankan.");
+        return;
+      }
+      setLostResult(data);
+    } catch {
+      setLostErr("Koneksi terputus saat mengaktifkan Lost Mode.");
+    } finally {
+      setLostBusy(false);
+    }
+  }
+
   return (
     <>
+      <section className="side-card">
+        <div className="side-header">
+          <h2 className="side-title">Anti-Maling &amp; Lost Mode</h2>
+          <span className="brand-sub mono">Darurat</span>
+        </div>
+        <p className="brand-sub">
+          Jika laptop hilang atau tertinggal: kunci layar seketika, bunyikan alarm, jepret foto kamera diam-diam, ambil lokasi Wi-Fi, dan kirim buktinya ke Telegram.
+        </p>
+        <div className="screen-actions">
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={!pcOnline || lostBusy || isViewer}
+            onClick={activateLostMode}
+          >
+            {lostBusy ? "Mengamankan Laptop..." : "Aktifkan Lost Mode Sekarang"}
+          </button>
+        </div>
+        {lostErr && (
+          <div className="error-banner" role="alert">
+            {lostErr}
+          </div>
+        )}
+        {lostResult && (
+          <div className="list-stack">
+            <div className="info-banner" role="status">
+              {lostResult.message || "Lost Mode berhasil dieksekusi."}
+            </div>
+            {lostResult.location?.maps_url && (
+              <a
+                href={lostResult.location.maps_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary"
+              >
+                Buka Lokasi di Google Maps ({lostResult.location.city || "Peta"})
+              </a>
+            )}
+            {lostResult.photo?.image_base64 && (
+              <div className="screen-frame has-image">
+                <img
+                  src={`data:${lostResult.photo.mime};base64,${lostResult.photo.image_base64}`}
+                  alt="Bukti foto kamera Lost Mode"
+                  width={lostResult.photo.width}
+                  height={lostResult.photo.height}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="side-card">
+        <div className="side-header">
+          <h2 className="side-title">Riwayat Clipboard Laptop</h2>
+          <span className="brand-sub mono">{clipboardHistory.length} item</span>
+        </div>
+        {clipMsg && (
+          <div className="info-banner" role="status">
+            {clipMsg}
+          </div>
+        )}
+        {clipboardHistory.length === 0 ? (
+          <div className="brand-sub">
+            Belum ada riwayat clipboard. Copy teks apa pun di laptop (GatotAgent v5.0.0) agar muncul di sini.
+          </div>
+        ) : (
+          <div className="list-stack">
+            {clipboardHistory.slice(0, 8).map((item, idx) => (
+              <div key={`${item.ts}-${idx}`} className="list-item">
+                <div className="list-main">
+                  <span className="list-title">{item.text.slice(0, 110)}</span>
+                  <span className="list-sub mono">{item.ts.slice(11, 19)} UTC</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    navigator.clipboard.writeText(item.text).then(() => {
+                      setClipMsg("Teks disalin ke perangkat ini.");
+                      setTimeout(() => setClipMsg(""), 2000);
+                    });
+                  }}
+                >
+                  Salin
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="side-card">
         <div className="side-header">
           <h2 className="side-title">Autonomous Computer-Use Agent</h2>

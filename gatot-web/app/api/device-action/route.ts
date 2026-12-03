@@ -3,13 +3,18 @@ import { getSessionContext } from "@/lib/auth";
 import {
   dispatchFleetCommand,
   type FleetCommandKind,
+  getAlertSettings,
   isFleetConfigured,
   listFleetDevices,
+  sendExternalAlert,
 } from "@/lib/fleet";
 
 const ALLOWED_KINDS = new Set<FleetCommandKind>([
   "kill_process",
   "remote_click",
+  "remote_scroll",
+  "remote_drag",
+  "lost_mode",
   "remote_keys",
   "power_action",
   "notify_popup",
@@ -83,9 +88,23 @@ export async function POST(req: Request) {
       target.id,
       kind,
       payload,
-      25_000,
+      kind === "lost_mode" ? 35_000 : 25_000,
       target.display_name || target.name
     );
+    if (kind === "lost_mode") {
+      try {
+        const settings = await getAlertSettings();
+        const loc = result.location as { maps_url?: string; city?: string; wifi_ssid?: string } | null;
+        const alertLines = [
+          `[GATOT LOST MODE AKTIF] Laptop: ${target.display_name || target.name}`,
+          `Layar sudah dikunci & alarm dibunyikan.`,
+          loc?.maps_url ? `Lokasi: ${loc.city || "-"} (${loc.wifi_ssid || "tanpa Wi-Fi"})\n${loc.maps_url}` : "Lokasi tidak tersedia.",
+        ];
+        await sendExternalAlert(settings, alertLines.join("\n"));
+      } catch {
+        // non-fatal
+      }
+    }
     return NextResponse.json(result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Aksi gagal dijalankan.";

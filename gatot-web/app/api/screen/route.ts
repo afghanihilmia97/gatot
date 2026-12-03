@@ -26,6 +26,8 @@ export async function GET(req: Request) {
       const { searchParams } = new URL(req.url);
       const deviceId = await resolveDeviceId(searchParams.get("deviceId"), ctx.userId);
       const monitorIdx = Number(searchParams.get("monitor") ?? "1");
+      const quality = Number(searchParams.get("quality") ?? "68");
+      const maxWidth = Number(searchParams.get("maxWidth") ?? "1280");
       if (!deviceId) {
         return NextResponse.json(
           { ok: false, error: "Tidak ada laptop yang online." },
@@ -35,7 +37,11 @@ export async function GET(req: Request) {
       const shot = await dispatchFleetCommand(
         deviceId,
         "screen",
-        { monitor_idx: Number.isFinite(monitorIdx) ? monitorIdx : 1 },
+        {
+          monitor_idx: Number.isFinite(monitorIdx) ? monitorIdx : 1,
+          quality: Number.isFinite(quality) ? quality : 68,
+          max_width: Number.isFinite(maxWidth) ? maxWidth : 1280,
+        },
         20_000
       );
       return NextResponse.json(shot);

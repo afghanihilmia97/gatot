@@ -59,6 +59,9 @@ export async function GET(req: Request) {
         systemInfo: selected?.system_info || null,
         processes: selected?.online ? selected.processes : [],
         activity: selected?.activity ?? [],
+        clipboardHistory: Array.isArray(selected?.clipboard_history)
+          ? selected.clipboard_history
+          : [],
         logs: selected?.logs ?? [],
         auditLogs,
         checkedAt,

@@ -20,6 +20,7 @@ import psutil
 import gatot_bridge as bridge
 import gatot_v4_tools as v4
 import gatot_v6_tools as v6
+import gatot_v7_tools as v7
 
 
 class _ActivityTracker:
@@ -82,8 +83,9 @@ class _ActivityTracker:
 
 
 APP_RUN_NAME = "GatotRemoteAgent"
-AGENT_VERSION = "4.0.0"
+AGENT_VERSION = "5.0.0"
 POLL_INTERVAL_SECONDS = 2.5
+FAST_POLL_INTERVAL_SECONDS = 0.45
 _PAUSED = False
 
 
@@ -284,7 +286,9 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
 
     if kind == "screen":
         monitor_idx = int(payload.get("monitor_idx", 1))
-        return bridge._capture_screen_jpeg(monitor_idx=monitor_idx)
+        quality = int(payload.get("quality", 68))
+        max_width = int(payload.get("max_width", 1280))
+        return v7.capture_screen_fast(monitor_idx=monitor_idx, quality=quality, max_width=max_width)
     if kind == "screen_record":
         duration = int(payload.get("duration", 10))
         monitor_idx = int(payload.get("monitor_idx", 1))
@@ -305,6 +309,23 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
             bool(payload.get("double", False)),
             int(payload.get("monitor_idx", 1)),
         )
+    if kind == "remote_scroll":
+        return v7.remote_scroll(
+            float(payload.get("x_ratio", 0.5)),
+            float(payload.get("y_ratio", 0.5)),
+            int(payload.get("delta", -360)),
+            int(payload.get("monitor_idx", 1)),
+        )
+    if kind == "remote_drag":
+        return v7.remote_drag(
+            float(payload.get("start_x_ratio", 0.5)),
+            float(payload.get("start_y_ratio", 0.5)),
+            float(payload.get("end_x_ratio", 0.5)),
+            float(payload.get("end_y_ratio", 0.5)),
+            int(payload.get("monitor_idx", 1)),
+        )
+    if kind == "lost_mode":
+        return v7.trigger_lost_mode(bridge, play_alarm=bool(payload.get("play_alarm", True)))
     if kind == "power_action":
         return bridge._power_action(str(payload.get("action", "")))
     if kind == "notify_popup":
@@ -389,25 +410,48 @@ def main() -> int:
         return 0
 
     cfg = _load_or_init_agent_config()
-    hub_url = str(cfg.get("hub_url", "")).rstrip("/")
+    hub_url = str(cfg.get("hub_url") or cfg.get("server_url") or "").rstrip("/")
     fleet_secret = str(cfg.get("fleet_secret", "")).strip()
     device_key = str(cfg.get("device_key", "")).strip()
     device_name = str(cfg.get("device_name", socket.gethostname())).strip()
 
     if not hub_url or not fleet_secret:
-        print("[GatotAgent] hub_url atau fleet_secret belum diisi di gatot_agent.json")
-        return 1
+        gui_cfg = v7.prompt_saas_login_gui(hub_url or "https://gatot-web.vercel.app")
+        if gui_cfg:
+            hub_url = gui_cfg["hub_url"].rstrip("/")
+            fleet_secret = gui_cfg["fleet_secret"]
+            device_name = gui_cfg["device_name"]
+            try:
+                cfg_out = _exe_dir() / "gatot_agent.json"
+                cfg_out.write_text(
+                    json.dumps(
+                        {
+                            "hub_url": hub_url,
+                            "fleet_secret": fleet_secret,
+                            "device_name": device_name,
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+        else:
+            print("[GatotAgent] hub_url atau fleet_secret belum diisi di gatot_agent.json")
+            return 1
 
     _register_windows_startup()
     _start_system_tray()
     tracker = _ActivityTracker()
-    bridge._record_log("AGENT", f"Outbound agent started for {device_name} -> {hub_url}")
+    clip_tracker = v7.ClipboardHistoryTracker(lambda: _PAUSED)
+    bridge._record_log("AGENT", f"Outbound agent v{AGENT_VERSION} started for {device_name} -> {hub_url}")
 
     heartbeat_url = f"{hub_url}/api/agent/heartbeat"
     result_url = f"{hub_url}/api/agent/result"
     active_jobs: set[str] = set()
     active_lock = threading.Lock()
     tick_count = 0
+    fast_ticks_remaining = 0
     cached_processes: list[dict[str, Any]] = []
     cached_sysinfo: dict[str, Any] = {}
 
@@ -460,6 +504,7 @@ def main() -> int:
                 "battery": bridge._get_battery_info(),
                 "system_info": cached_sysinfo,
                 "watchdog_events": v6.pop_watchdog_events(),
+                "clipboard_history": clip_tracker.snapshot(),
                 "processes": cached_processes,
                 "activity": tracker.snapshot(),
                 "logs": recent_logs,
@@ -467,6 +512,8 @@ def main() -> int:
 
             resp = _http_post_json(heartbeat_url, fleet_secret, hb_payload, timeout=12)
             pending = [] if _PAUSED else (resp.get("pending_commands") or [])
+            if pending:
+                fast_ticks_remaining = 25
 
             for job in pending:
                 cmd_id = str(job.get("id", ""))
@@ -486,7 +533,11 @@ def main() -> int:
             traceback.print_exc()
             time.sleep(5)
 
-        time.sleep(POLL_INTERVAL_SECONDS)
+        if fast_ticks_remaining > 0:
+            fast_ticks_remaining -= 1
+            time.sleep(FAST_POLL_INTERVAL_SECONDS)
+        else:
+            time.sleep(POLL_INTERVAL_SECONDS)
 
 
 if __name__ == "__main__":

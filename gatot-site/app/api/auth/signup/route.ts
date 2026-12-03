@@ -6,7 +6,7 @@ import {
   SESSION_COOKIE,
   signSession,
 } from "@/lib/saas-auth";
-import { isSupabaseConfigured, sbFetch } from "@/lib/supabase";
+import { isSupabaseConfigured, notifyOwnerTelegram, sbFetch } from "@/lib/supabase";
 
 const PLAN_CONFIG = {
   personal: { devices: 2, aiQuota: 200, amountIdr: 59000 },
@@ -102,6 +102,10 @@ export async function POST(req: Request) {
         note: "Pendaftaran akun Gatot SaaS",
       }),
     }).catch(() => {});
+
+    await notifyOwnerTelegram(
+      `[Akun Gatot SaaS Baru]\nNama: ${fullName}\nEmail: ${email}\nWA: ${whatsapp || "-"}\nPaket: ${plan} (Rp ${cfg.amountIdr.toLocaleString("id-ID")})\nCek & aktivasi di /admin`
+    );
 
     const token = signSession({
       userId: user.id,

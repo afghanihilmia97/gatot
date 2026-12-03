@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isSupabaseConfigured, sbFetch } from "@/lib/supabase";
+import { isSupabaseConfigured, notifyOwnerTelegram, sbFetch } from "@/lib/supabase";
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
@@ -51,6 +51,10 @@ export async function POST(req: Request) {
         locale,
       }),
     });
+
+    await notifyOwnerTelegram(
+      `[Gatot Waitlist Baru]\nNama: ${name}\nEmail: ${email}\nWA: ${whatsapp || "-"}\nPaket: ${planInterest} (${deviceCount} laptop)\nCatatan: ${note || "-"}`
+    );
 
     return NextResponse.json({
       ok: true,

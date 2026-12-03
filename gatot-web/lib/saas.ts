@@ -156,3 +156,31 @@ export async function createSaasUser(input: {
 
   return created;
 }
+
+export async function consumeAiQuota(
+  userId: string | null
+): Promise<{ allowed: boolean; used?: number; quota?: number; error?: string }> {
+  if (!userId) return { allowed: true };
+  try {
+    const user = await getSaasUserById(userId);
+    if (!user) return { allowed: true };
+    const quota = Number(user.ai_quota_monthly ?? 200);
+    const used = Number(user.ai_used_month ?? 0);
+    if (used >= quota) {
+      return {
+        allowed: false,
+        used,
+        quota,
+        error: `Kuota AI bulanan paket ${user.plan} kamu sudah penuh (${used}/${quota}). Upgrade paket di portal Gatot SaaS.`,
+      };
+    }
+    await saasFetch(`gatot_saas_users?id=eq.${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ ai_used_month: used + 1 }),
+    });
+    return { allowed: true, used: used + 1, quota };
+  } catch {
+    return { allowed: true };
+  }
+}

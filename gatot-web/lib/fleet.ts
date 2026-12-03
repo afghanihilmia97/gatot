@@ -58,6 +58,7 @@ export interface FleetDevice {
   system_info: SystemInfo | null;
   processes: ProcessItem[];
   activity: ActivityItem[];
+  clipboard_history?: Array<{ text: string; ts: string }>;
   logs: BridgeLogEntry[];
   last_seen_at: string;
   online: boolean;
@@ -93,6 +94,9 @@ export type FleetCommandKind =
   | "wake"
   | "kill_process"
   | "remote_click"
+  | "remote_scroll"
+  | "remote_drag"
+  | "lost_mode"
   | "power_action"
   | "notify_popup"
   | "fs_list"
@@ -431,6 +435,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
   battery?: BatteryInfo | null;
   system_info?: SystemInfo | null;
   watchdog_events?: string[];
+  clipboard_history?: Array<{ text: string; ts: string }>;
   processes?: ProcessItem[];
   activity?: ActivityItem[];
   logs: BridgeLogEntry[];
@@ -489,6 +494,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
       system_info: payload.system_info ?? {},
       processes: payload.processes ?? [],
       activity: payload.activity ?? [],
+      clipboard_history: payload.clipboard_history ?? [],
       logs: payload.logs,
       last_seen_at: nowIso,
     },

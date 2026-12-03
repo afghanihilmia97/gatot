@@ -15,6 +15,7 @@ import {
 } from "./FleetPanels";
 import { ToolsPanel } from "./ToolsPanel";
 import { ProAiPanel } from "./ProAiPanel";
+import { RemoteDesktopModal } from "./RemoteDesktopModal";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 
 type TargetMode = "auto" | "pc" | "cloud";
@@ -51,6 +52,7 @@ interface StatusPayload {
   systemInfo?: SystemInfo | null;
   processes?: ProcessItem[];
   activity?: ActivityItem[];
+  clipboardHistory?: Array<{ text: string; ts: string }>;
   logs: LogEntry[];
   auditLogs?: AuditLogEntry[];
   checkedAt: string;
@@ -188,6 +190,7 @@ export default function GatotConsole() {
   const [monitorIdx, setMonitorIdx] = useState<number>(1);
   const [liveScreen, setLiveScreen] = useState(false);
   const [remoteClickEnabled, setRemoteClickEnabled] = useState(false);
+  const [remoteDesktopOpen, setRemoteDesktopOpen] = useState(false);
   const [clickNotice, setClickNotice] = useState("");
   const [screenError, setScreenError] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -1002,6 +1005,14 @@ export default function GatotConsole() {
 
   const paletteActions: PaletteAction[] = [
     {
+      id: "remote-desktop",
+      label: "Buka Fullscreen Remote Desktop (Ala TeamViewer)",
+      category: "Remote",
+      keywords: "teamviewer anydesk remote desktop fullscreen kontrol layar",
+      disabled: !pcOnline,
+      run: () => setRemoteDesktopOpen(true),
+    },
+    {
       id: "screen",
       label: "Ambil Screenshot Layar PC",
       category: "Monitor",
@@ -1524,6 +1535,7 @@ export default function GatotConsole() {
               deviceId={selectedDeviceId}
               pcOnline={pcOnline}
               devices={status?.devices ?? []}
+              clipboardHistory={status?.clipboardHistory ?? []}
               isViewer={sessionRole === "viewer"}
               onUnauthorized={() => setAuthenticated(false)}
             />
@@ -1770,6 +1782,14 @@ export default function GatotConsole() {
               <button
                 type="button"
                 className="btn-primary"
+                onClick={() => setRemoteDesktopOpen(true)}
+                disabled={!pcOnline}
+              >
+                Remote Desktop (Fullscreen)
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
                 onClick={captureScreen}
                 disabled={screenLoading || screenRecording || !pcOnline}
               >
@@ -2064,6 +2084,16 @@ export default function GatotConsole() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         actions={paletteActions}
+      />
+
+      <RemoteDesktopModal
+        open={remoteDesktopOpen}
+        onClose={() => setRemoteDesktopOpen(false)}
+        deviceId={selectedDeviceId}
+        deviceName={status?.pcName || "PC"}
+        monitorIdx={monitorIdx}
+        isViewer={sessionRole === "viewer"}
+        onUnauthorized={() => setAuthenticated(false)}
       />
 
       {modalMedia && (
