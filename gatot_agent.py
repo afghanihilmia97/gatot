@@ -19,6 +19,7 @@ from typing import Any
 import psutil
 import gatot_bridge as bridge
 import gatot_v4_tools as v4
+import gatot_v6_tools as v6
 
 
 class _ActivityTracker:
@@ -81,7 +82,7 @@ class _ActivityTracker:
 
 
 APP_RUN_NAME = "GatotRemoteAgent"
-AGENT_VERSION = "3.1.0"
+AGENT_VERSION = "4.0.0"
 POLL_INTERVAL_SECONDS = 2.5
 _PAUSED = False
 
@@ -361,6 +362,20 @@ def _execute_command_job(job: dict[str, Any]) -> dict[str, Any]:
         )
     if kind == "self_update":
         return v4.self_update_from_github()
+    if kind == "rag_search":
+        return v6.search_local_documents(str(payload.get("query", "")))
+    if kind == "watchdog":
+        return v6.start_watchdog(
+            str(payload.get("process_name", "")),
+            str(payload.get("label", "Tugas Panjang")),
+        )
+    if kind == "winget_list":
+        return v6.winget_list_upgrades()
+    if kind == "winget_action":
+        return v6.winget_action(
+            str(payload.get("mode", "upgrade")),
+            str(payload.get("package_id", "")),
+        )
     if kind == "command":
         text = str(payload.get("text", "")).strip()
         history = payload.get("history") if isinstance(payload.get("history"), list) else []
@@ -444,6 +459,7 @@ def main() -> int:
                 "metrics": bridge._collect_metrics(),
                 "battery": bridge._get_battery_info(),
                 "system_info": cached_sysinfo,
+                "watchdog_events": v6.pop_watchdog_events(),
                 "processes": cached_processes,
                 "activity": tracker.snapshot(),
                 "logs": recent_logs,

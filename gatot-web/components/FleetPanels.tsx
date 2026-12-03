@@ -101,6 +101,23 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function downloadBlob(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(val: unknown): string {
+  const s = String(val ?? "");
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 export function QuickControlsCard({
   deviceId,
   pcOnline,
@@ -342,26 +359,60 @@ export function ProcessesAndActivityTab({
       <section className="side-card">
         <div className="side-header">
           <h2 className="side-title">Aktivitas Aplikasi Hari Ini</h2>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={activity.length === 0}
-            onClick={() => {
-              const summaryText = activity
-                .map(
-                  (a) =>
-                    `${a.app}: ${formatDuration(a.seconds)} (terakhir: ${
-                      a.last_title || "-"
-                    })`
-                )
-                .join("; ");
-              onAskAiSummary(
-                `Ringkas aktivitas penggunaan laptop hari ini secara jelas dalam 3 poin berdasarkan data berikut: ${summaryText}`
-              );
-            }}
-          >
-            Ringkas dengan AI
-          </button>
+          <div className="screen-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={activity.length === 0}
+              onClick={() => {
+                const header = "app,seconds,last_title";
+                const rows = activity.map(
+                  (a) => `${csvCell(a.app)},${a.seconds},${csvCell(a.last_title)}`
+                );
+                downloadBlob(
+                  `gatot-activity-${new Date().toISOString().slice(0, 10)}.csv`,
+                  [header, ...rows].join("\n"),
+                  "text/csv;charset=utf-8"
+                );
+              }}
+            >
+              Ekspor CSV
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={activity.length === 0}
+              onClick={() => {
+                downloadBlob(
+                  `gatot-activity-${new Date().toISOString().slice(0, 10)}.json`,
+                  JSON.stringify(activity, null, 2),
+                  "application/json"
+                );
+              }}
+            >
+              Ekspor JSON
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={activity.length === 0}
+              onClick={() => {
+                const summaryText = activity
+                  .map(
+                    (a) =>
+                      `${a.app}: ${formatDuration(a.seconds)} (terakhir: ${
+                        a.last_title || "-"
+                      })`
+                  )
+                  .join("; ");
+                onAskAiSummary(
+                  `Ringkas aktivitas penggunaan laptop hari ini secara jelas dalam 3 poin berdasarkan data berikut: ${summaryText}`
+                );
+              }}
+            >
+              Ringkas dengan AI
+            </button>
+          </div>
         </div>
         {activity.length === 0 ? (
           <div className="brand-sub">
@@ -928,6 +979,7 @@ export function FleetAndAlertsTab({
   const [alertOnBatteryFull, setAlertOnBatteryFull] = useState(true);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertMsg, setAlertMsg] = useState("");
+  const [registeringTg, setRegisteringTg] = useState(false);
   const [wolMac, setWolMac] = useState("");
   const [wolMsg, setWolMsg] = useState("");
   const [updatingOta, setUpdatingOta] = useState(false);
@@ -1534,13 +1586,78 @@ export function FleetAndAlertsTab({
           >
             Simpan &amp; Tes Kirim
           </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={savingAlert || registeringTg}
+            onClick={async () => {
+              setRegisteringTg(true);
+              setAlertMsg("");
+              try {
+                const res = await fetch("/api/telegram", { method: "PUT" });
+                if (res.status === 401) {
+                  onUnauthorized();
+                  return;
+                }
+                const data = await res.json();
+                setAlertMsg(
+                  res.ok
+                    ? data.message || "Bot Telegram 2 arah aktif."
+                    : data.error || "Gagal mengaktifkan bot Telegram."
+                );
+              } catch {
+                setAlertMsg("Gagal menghubungi endpoint Telegram.");
+              } finally {
+                setRegisteringTg(false);
+              }
+            }}
+          >
+            {registeringTg ? "Mendaftarkan..." : "Aktifkan Bot Telegram 2 Arah"}
+          </button>
         </div>
       </section>
 
       <section className="side-card">
         <div className="side-header">
           <h2 className="side-title">Audit Log Perintah</h2>
-          <span className="brand-sub mono">{auditLogs.length} entri</span>
+          <div className="screen-actions">
+            <span className="brand-sub mono">{auditLogs.length} entri</span>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={auditLogs.length === 0}
+              onClick={() => {
+                const header = "created_at,device_name,action,detail";
+                const rows = auditLogs.map(
+                  (l) =>
+                    `${csvCell(l.created_at)},${csvCell(l.device_name)},${csvCell(
+                      l.action
+                    )},${csvCell(l.detail)}`
+                );
+                downloadBlob(
+                  `gatot-audit-${new Date().toISOString().slice(0, 10)}.csv`,
+                  [header, ...rows].join("\n"),
+                  "text/csv;charset=utf-8"
+                );
+              }}
+            >
+              Ekspor CSV
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={auditLogs.length === 0}
+              onClick={() => {
+                downloadBlob(
+                  `gatot-audit-${new Date().toISOString().slice(0, 10)}.json`,
+                  JSON.stringify(auditLogs, null, 2),
+                  "application/json"
+                );
+              }}
+            >
+              Ekspor JSON
+            </button>
+          </div>
         </div>
         {auditLogs.length === 0 ? (
           <div className="brand-sub">Belum ada riwayat perintah tercatat.</div>

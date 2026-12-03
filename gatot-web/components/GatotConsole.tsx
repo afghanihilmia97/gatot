@@ -14,10 +14,11 @@ import {
   type SystemInfo,
 } from "./FleetPanels";
 import { ToolsPanel } from "./ToolsPanel";
+import { ProAiPanel } from "./ProAiPanel";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 
 type TargetMode = "auto" | "pc" | "cloud";
-type RailTab = "monitor" | "tools" | "processes" | "files" | "fleet";
+type RailTab = "monitor" | "tools" | "ai" | "processes" | "files" | "fleet";
 
 interface Metrics {
   cpu: number;
@@ -139,6 +140,7 @@ function formatClock(iso: string): string {
 export default function GatotConsole() {
   const [authLoading, setAuthLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
+  const [sessionRole, setSessionRole] = useState<"admin" | "viewer">("admin");
   const [passcodeRequired, setPasscodeRequired] = useState(true);
   const [passcode, setPasscode] = useState("");
   const [authError, setAuthError] = useState("");
@@ -160,6 +162,8 @@ export default function GatotConsole() {
   const [speechSupported, setSpeechSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceReply, setVoiceReply] = useState(false);
+  const [handsFreeCall, setHandsFreeCall] = useState(false);
+  const handsFreeRef = useRef(false);
   const [voiceError, setVoiceError] = useState("");
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const [analyzingScreen, setAnalyzingScreen] = useState(false);
@@ -243,6 +247,7 @@ export default function GatotConsole() {
         const data = await res.json();
         if (!active) return;
         setAuthenticated(Boolean(data.authenticated));
+        setSessionRole(data.role === "viewer" ? "viewer" : "admin");
         setPasscodeRequired(Boolean(data.passcodeRequired));
       } catch {
         if (!active) return;
@@ -352,6 +357,7 @@ export default function GatotConsole() {
         return;
       }
       setPasscode("");
+      setSessionRole(data.role === "viewer" ? "viewer" : "admin");
       setAuthenticated(true);
     } catch {
       setAuthError("Tidak bisa menghubungi server login.");
@@ -422,15 +428,25 @@ export default function GatotConsole() {
         timestamp: data.timestamp || new Date().toISOString(),
       };
       setMessages((prev) => [...prev, replyMsg]);
-      if (voiceReply && typeof window !== "undefined" && "speechSynthesis" in window) {
+      const shouldSpeak = voiceReply || handsFreeRef.current;
+      if (shouldSpeak && typeof window !== "undefined" && "speechSynthesis" in window) {
         try {
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(replyMsg.content);
           utter.lang = "id-ID";
+          utter.onend = () => {
+            if (handsFreeRef.current) {
+              setTimeout(() => startVoiceListening(true), 350);
+            }
+          };
           window.speechSynthesis.speak(utter);
         } catch {
-          // ignore
+          if (handsFreeRef.current) {
+            setTimeout(() => startVoiceListening(true), 500);
+          }
         }
+      } else if (handsFreeRef.current) {
+        setTimeout(() => startVoiceListening(true), 500);
       }
       fetchStatus();
     } catch {
@@ -445,14 +461,8 @@ export default function GatotConsole() {
     sendCommand(input);
   }
 
-  function toggleVoice() {
+  function startVoiceListening(autoSend: boolean) {
     setVoiceError("");
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionLike;
@@ -460,6 +470,8 @@ export default function GatotConsole() {
     const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!Ctor) {
       setVoiceError("Browser ini belum mendukung input suara Web Speech API.");
+      handsFreeRef.current = false;
+      setHandsFreeCall(false);
       return;
     }
 
@@ -469,12 +481,19 @@ export default function GatotConsole() {
     rec.maxAlternatives = 1;
     rec.onresult = (event) => {
       const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? "";
-      if (transcript) {
+      if (!transcript) return;
+      if (autoSend || handsFreeRef.current) {
+        sendCommand(transcript);
+      } else {
         setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
       }
     };
     rec.onerror = (event) => {
-      setVoiceError(`Input suara terhenti (${event.error || "izin mikrofon ditolak"}).`);
+      if (event.error !== "no-speech") {
+        setVoiceError(`Input suara terhenti (${event.error || "izin mikrofon ditolak"}).`);
+        handsFreeRef.current = false;
+        setHandsFreeCall(false);
+      }
       setListening(false);
     };
     rec.onend = () => {
@@ -483,7 +502,43 @@ export default function GatotConsole() {
 
     recognitionRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  }
+
+  function toggleVoice() {
+    setVoiceError("");
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    startVoiceListening(false);
+  }
+
+  function toggleHandsFreeCall() {
+    const next = !handsFreeCall;
+    handsFreeRef.current = next;
+    setHandsFreeCall(next);
+    if (next) {
+      setVoiceReply(true);
+      startVoiceListening(true);
+    } else {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      setListening(false);
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
   }
 
   async function wakeGatot() {
@@ -837,6 +892,16 @@ export default function GatotConsole() {
       run: () => wakeGatot(),
     },
     {
+      id: "tab-ai",
+      label: "Buka Tab AI Pro (Computer-Use, Second Brain, Rules, Winget)",
+      category: "Navigasi",
+      keywords: "ai pro computer use second brain rag rules watchdog winget queue briefing transfer",
+      run: () => {
+        setMobileTab("monitor");
+        setRailTab("ai");
+      },
+    },
+    {
       id: "tab-tools",
       label: "Buka Tab Tools (Keyboard, Media, Fokus, Shell)",
       category: "Navigasi",
@@ -936,6 +1001,11 @@ export default function GatotConsole() {
                   ))}
                 </select>
               </>
+            )}
+            {sessionRole === "viewer" && (
+              <div className="status-pill" aria-live="polite">
+                <span>Mode Viewer (Read-Only)</span>
+              </div>
             )}
             <div className="status-pill" aria-live="polite">
               <span
@@ -1044,6 +1114,16 @@ export default function GatotConsole() {
               >
                 {voiceReply ? "Suara Balasan: Aktif" : "Suara Balasan"}
               </button>
+              {speechSupported && (
+                <button
+                  type="button"
+                  className={handsFreeCall ? "btn-danger" : "mode-btn"}
+                  aria-pressed={handsFreeCall}
+                  onClick={toggleHandsFreeCall}
+                >
+                  {handsFreeCall ? "Akhiri Telepon" : "Mode Telepon"}
+                </button>
+              )}
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -1221,6 +1301,15 @@ export default function GatotConsole() {
               type="button"
               role="tab"
               className="rail-tab"
+              aria-selected={railTab === "ai"}
+              onClick={() => setRailTab("ai")}
+            >
+              AI Pro
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="rail-tab"
               aria-selected={railTab === "processes"}
               onClick={() => setRailTab("processes")}
             >
@@ -1245,6 +1334,16 @@ export default function GatotConsole() {
               Fleet
             </button>
           </div>
+
+          {railTab === "ai" && (
+            <ProAiPanel
+              deviceId={selectedDeviceId}
+              pcOnline={pcOnline}
+              devices={status?.devices ?? []}
+              isViewer={sessionRole === "viewer"}
+              onUnauthorized={() => setAuthenticated(false)}
+            />
+          )}
 
           {railTab === "tools" && (
             <ToolsPanel

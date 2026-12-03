@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAuthenticated } from "@/lib/auth";
+import { isAdmin, isAuthenticated } from "@/lib/auth";
 import {
   dispatchFleetCommand,
   type FleetCommandKind,
@@ -27,11 +27,21 @@ const ALLOWED_KINDS = new Set<FleetCommandKind>([
   "open_url",
   "focus_mode",
   "self_update",
+  "rag_search",
+  "watchdog",
+  "winget_list",
+  "winget_action",
 ]);
 
 export async function POST(req: Request) {
   if (!(await isAuthenticated())) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+  if (!(await isAdmin())) {
+    return NextResponse.json(
+      { ok: false, error: "Mode Viewer hanya bisa melihat status (tidak bisa menjalankan aksi kontrol)." },
+      { status: 403 }
+    );
   }
   if (!isFleetConfigured()) {
     return NextResponse.json(

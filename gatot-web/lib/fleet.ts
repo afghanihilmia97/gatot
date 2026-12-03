@@ -108,7 +108,32 @@ export type FleetCommandKind =
   | "wol_wake"
   | "open_url"
   | "focus_mode"
-  | "self_update";
+  | "self_update"
+  | "rag_search"
+  | "watchdog"
+  | "winget_list"
+  | "winget_action";
+
+export interface RuleItem {
+  id: string;
+  device_id: string;
+  name: string;
+  condition_type: "battery_low" | "ram_high" | "disk_high";
+  threshold: number;
+  action_kind: "power_action" | "notify_popup" | "smart_cleanup" | "command";
+  action_payload: Record<string, unknown>;
+  enabled: boolean;
+  last_triggered_at: string | null;
+}
+
+export interface QueuedCommandItem {
+  id: string;
+  device_id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  status: string;
+  created_at: string;
+}
 
 export interface MacroItem {
   id: string;
@@ -356,6 +381,7 @@ export async function upsertDeviceAndClaimCommands(payload: {
   metrics: BridgeMetrics;
   battery?: BatteryInfo | null;
   system_info?: SystemInfo | null;
+  watchdog_events?: string[];
   processes?: ProcessItem[];
   activity?: ActivityItem[];
   logs: BridgeLogEntry[];
@@ -496,6 +522,71 @@ export async function upsertDeviceAndClaimCommands(payload: {
         `schedule:${sched.kind}`,
         `${sched.label} (${sched.time_hhmm} WIB)`
       );
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // Watchdog completion notifications + Smart Automation Rules (If-This-Then-That)
+  try {
+    const settings = await getAlertSettings();
+    const label = existing?.display_name || payload.name;
+    for (const evt of payload.watchdog_events ?? []) {
+      await recordAuditLog(deviceId, label, "watchdog_done", evt);
+      await sendExternalAlert(settings, `[Gatot Watchdog - ${label}] ${evt}`);
+    }
+
+    const rules = (await sbFetch(
+      `gatot_rules?device_id=eq.${encodeURIComponent(deviceId)}&enabled=eq.true&select=*`
+    )) as RuleItem[];
+    const nowMs = Date.now();
+    for (const rule of rules ?? []) {
+      if (
+        rule.last_triggered_at &&
+        nowMs - Date.parse(rule.last_triggered_at) < 15 * 60_000
+      ) {
+        continue;
+      }
+      let triggered = false;
+      if (
+        rule.condition_type === "battery_low" &&
+        payload.battery?.present &&
+        !payload.battery?.plugged &&
+        (payload.battery?.percent ?? 100) <= rule.threshold
+      ) {
+        triggered = true;
+      } else if (
+        rule.condition_type === "ram_high" &&
+        (payload.metrics?.mem ?? 0) >= rule.threshold
+      ) {
+        triggered = true;
+      } else if (
+        rule.condition_type === "disk_high" &&
+        (payload.system_info?.disks ?? []).some((d) => d.used_pct >= rule.threshold)
+      ) {
+        triggered = true;
+      }
+      if (triggered) {
+        await sbFetch(`gatot_rules?id=eq.${encodeURIComponent(rule.id)}`, {
+          method: "PATCH",
+          body: { last_triggered_at: new Date().toISOString() },
+        });
+        await sbFetch("gatot_commands", {
+          method: "POST",
+          body: {
+            device_id: deviceId,
+            kind: rule.action_kind,
+            payload: rule.action_payload ?? {},
+            status: "pending",
+          },
+        });
+        await recordAuditLog(
+          deviceId,
+          label,
+          `rule:${rule.condition_type}`,
+          `${rule.name} -> ${rule.action_kind}`
+        );
+      }
     }
   } catch {
     // Non-fatal
@@ -708,6 +799,83 @@ export async function createMacro(input: {
 
 export async function deleteMacro(id: string) {
   await sbFetch(`gatot_macros?id=eq.${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listRules(deviceId?: string): Promise<RuleItem[]> {
+  const filter = deviceId ? `device_id=eq.${encodeURIComponent(deviceId)}&` : "";
+  const rows = (await sbFetch(
+    `gatot_rules?${filter}select=*&order=created_at.desc`
+  )) as RuleItem[];
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function createRule(input: {
+  device_id: string;
+  name: string;
+  condition_type: "battery_low" | "ram_high" | "disk_high";
+  threshold: number;
+  action_kind: "power_action" | "notify_popup" | "smart_cleanup" | "command";
+  action_payload: Record<string, unknown>;
+}) {
+  const rows = (await sbFetch("gatot_rules", {
+    method: "POST",
+    prefer: "return=representation",
+    body: {
+      device_id: input.device_id,
+      name: input.name.slice(0, 80),
+      condition_type: input.condition_type,
+      threshold: input.threshold,
+      action_kind: input.action_kind,
+      action_payload: input.action_payload,
+      enabled: true,
+    },
+  })) as RuleItem[];
+  return rows?.[0];
+}
+
+export async function deleteRule(id: string) {
+  await sbFetch(`gatot_rules?id=eq.${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function enqueueOfflineCommand(
+  deviceId: string,
+  kind: FleetCommandKind,
+  payload: Record<string, unknown>,
+  auditLabel?: string
+) {
+  const created = (await sbFetch("gatot_commands", {
+    method: "POST",
+    prefer: "return=representation",
+    body: {
+      device_id: deviceId,
+      kind,
+      payload,
+      status: "pending",
+    },
+  })) as QueuedCommandItem[];
+  await recordAuditLog(
+    deviceId,
+    auditLabel || deviceId.slice(0, 8),
+    `queue:${kind}`,
+    JSON.stringify(payload).slice(0, 160)
+  );
+  return created?.[0];
+}
+
+export async function listQueuedCommands(deviceId?: string): Promise<QueuedCommandItem[]> {
+  const filter = deviceId ? `device_id=eq.${encodeURIComponent(deviceId)}&` : "";
+  const rows = (await sbFetch(
+    `gatot_commands?${filter}status=eq.pending&select=id,device_id,kind,payload,status,created_at&order=created_at.desc&limit=20`
+  )) as QueuedCommandItem[];
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function deleteQueuedCommand(id: string) {
+  await sbFetch(`gatot_commands?id=eq.${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

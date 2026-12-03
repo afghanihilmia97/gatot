@@ -37,6 +37,9 @@ export async function POST(req: Request) {
       metrics: body?.metrics ?? { cpu: 0, mem: 0, net: 0, gpu: -1, tmp: -1 },
       battery: body?.battery ?? null,
       system_info: body?.system_info ?? null,
+      watchdog_events: Array.isArray(body?.watchdog_events)
+        ? body.watchdog_events.map(String).slice(0, 5)
+        : [],
       processes: Array.isArray(body?.processes) ? body.processes.slice(0, 12) : [],
       activity: Array.isArray(body?.activity) ? body.activity.slice(0, 15) : [],
       logs: Array.isArray(body?.logs) ? body.logs.slice(-25) : [],
